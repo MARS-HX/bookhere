@@ -4,7 +4,9 @@
 
 在 Windows 项目目录执行 `powershell -ExecutionPolicy Bypass -File .\start-local-tts.ps1`，在「朗读设置」选择「本地部署 · Kokoro 精选」，配置地址 `http://127.0.0.1:8765`。首次启动需要下载 Hexgrad 官方模型和依赖。
 
-中文按参考文章筛选八个命名音色，四女四男，使用 Hexgrad v1.0 权重。英文有声书保留 Maple、Vale、Michael 和 George，前两位使用 v1.1-zh，后两位使用 v1.0。可用「试听所选音色」比较，同语言使用相同的试听文本。Android 通过 USB 使用时将 8765 端口转发到电脑。通过局域网连接时给脚本传入 `-BindAddress`，并设置 `BOOKHERE_LOCAL_TTS_TOKEN`。 [参考部署文档](https://www.cnblogs.com/oddmeta/p/19776272)
+中文按参考文章筛选八个命名音色，四女四男，使用 Hexgrad v1.0 权重。英文有声书保留 Maple、Vale、Michael 和 George，前两位使用 v1.1-zh，后两位使用 v1.0。可用「试听所选音色」比较，同语言使用相同的试听文本。Android 通过 USB 使用时将 8765 端口转发到电脑。通过局域网连接时给脚本传入 `-BindAddress`，并设置 `BOOKHERE_LOCAL_TTS_TOKEN`。
+
+Kokoro 模型的安装依赖和 Python 推理示例见 Hexgrad 官方文档。[Kokoro v1.1-zh 官方部署说明](https://huggingface.co/hexgrad/Kokoro-82M-v1.1-zh#usage)
 
 ## 自定义音色拷贝
 
