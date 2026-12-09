@@ -1,0 +1,16 @@
+appId: local.bookhere.reader
+productName: BookHere
+asar: false
+directories:
+  output: dist
+files:
+  - desktop/**
+  - public/**
+  - lib/**
+  - server.js
+  - package.json
+win:
+  target:
+    - zip
+  signAndEditExecutable: false
+artifactName: BookHere-${version}-${arch}.${ext}
