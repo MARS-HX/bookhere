@@ -34,6 +34,8 @@
 
 开发机拥有 JDK 21、Android SDK Platform 35 和 Build Tools 35.0.0 后，可运行 `android/build-apk.ps1` 生成签名测试 APK。
 
+Android 可在「界面设置 → 软件更新」手动检查更新。私有仓库可在浏览器登录 GitHub 后下载 APK，再回到应用选择「安装更新 APK」，由 Android 确认安装。
+
 ## 网页开发入口
 
 需要 Node.js 24 或更高版本。在 Windows 双击 `start-windows.cmd`，或在 Windows、Linux 的终端执行：

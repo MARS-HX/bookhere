@@ -71,7 +71,7 @@ async function api(url, options) {
   if (!response.ok) {
     let message = `请求失败（${response.status}）`;
     try { message = (await response.json()).error || message; } catch {}
-    throw Error(message);
+    throw Object.assign(Error(message), { status:response.status });
   }
   return response;
 }
@@ -644,7 +644,7 @@ function displaySettings() {
   return `<div class="display-settings"><section class="settings-card">
     <fieldset class="appearance-group"><legend>书架与菜单</legend>
     ${appearanceChoices('interface','界面主题',[['light','浅色'],['dark','深色'],['system','跟随系统']])}</fieldset>
-    ${appearanceFields()}${mobile ? `<section class="tutorial-settings"><h2>帮助</h2>${button('open-tutorial','重新查看使用教程','book')}</section>` : ''}</section><section class="settings-card preview-card">
+    ${appearanceFields()}${mobile ? `<section class="tutorial-settings"><h2>帮助</h2>${button('open-tutorial','重新查看使用教程','book')}</section><section class="tutorial-settings"><h2>软件更新</h2><p>当前版本 ${window.BookHereAndroid?.appVersion?.() || '—'}</p>${button('check-update','检查更新','settings')} ${button('install-update','安装更新 APK','settings')}</section>` : ''}</section><section class="settings-card preview-card">
     <h2>阅读预览</h2><div class="reader-theme reading-preview"><h3>潮汐来信</h3>
     <p class="reading-text">清晨五点，海还没有颜色。雾从防波堤的缝隙里涌上来，打湿了路灯下的蓝色长椅。</p>
     <p class="reading-text">她沿着旧码头往前走。潮水正在回涨，一只白鹭从浮标上起飞。</p>
@@ -762,6 +762,7 @@ function renderReader() {
   app.innerHTML = `<main class="reader reader-theme" data-touch="${Boolean(mobile)}" data-immersive="${immersive}"><header class="reader-top">
     ${button('shelf','书架','back')}<strong class="reader-title">${enc(current.title)}</strong>
     <div class="actions">${button('contents','目录','list','icon')}${button('appearance','阅读外观','type','icon')}${button('speech','朗读设置','sound','icon')}${button('fullscreen','全屏阅读','fullscreen','icon')}</div>
+    ${mobile ? `<div class="actions reader-narration" aria-label="朗读控制">${button('segment-prev','上一段','left','icon')}${button('play','开始朗读','play','icon')}${button('segment-next','下一段','right','icon')}</div>` : ''}
     </header>
     <article class="reader-copy"><div class="page-viewport"><div class="page-strip"><h1>${enc(chapter.title)}</h1>
     ${current.fixed === 'pdf' ? `<div class="help">${button('pdf-view',original ? '文字版' : 'PDF 原版','book')}</div>` : ''}
@@ -798,6 +799,7 @@ function renderReader() {
   syncFullscreen();
   paintDrawer();
   paintPlayer();
+  if (run) androidSpeech?.narrationMetadata?.(current.title, chapter.title);
 }
 
 let nativeFullscreen = false;
@@ -900,14 +902,21 @@ function paintPlayer(message) {
   const status = document.querySelector('#player-status');
   if (!status || !chapter) return;
   status.textContent = message || (chapter.segments.length ? `${run?.paused ? '已暂停' : run ? '正在朗读' : '朗读'} · ${Math.min(segmentIndex + 1, chapter.segments.length)} / ${chapter.segments.length} 段` : '本节没有可朗读的文字');
-  const play = document.querySelector('[data-action="play"]');
-  play.disabled = !chapter.segments.length;
-  play.innerHTML = icon(run && !run.paused ? 'pause' : 'play');
-  play.setAttribute('aria-label', run?.paused ? '继续朗读' : run ? '暂停朗读' : '开始朗读');
-  play.title = play.getAttribute('aria-label');
-  document.querySelector('[data-action="segment-prev"]').disabled = segmentIndex === 0;
-  document.querySelector('[data-action="segment-next"]').disabled = segmentIndex + 1 >= chapter.segments.length;
+  for (const play of document.querySelectorAll('[data-action="play"]')) {
+    play.disabled = !chapter.segments.length;
+    play.innerHTML = icon(run && !run.paused ? 'pause' : 'play');
+    play.title = run?.paused ? '继续朗读' : run ? '暂停朗读' : '开始朗读';
+    play.setAttribute('aria-label', play.title);
+  }
+  for (const previous of document.querySelectorAll('[data-action="segment-prev"]')) previous.disabled = segmentIndex === 0;
+  for (const next of document.querySelectorAll('[data-action="segment-next"]')) next.disabled = segmentIndex + 1 >= chapter.segments.length;
 }
+window.addEventListener('bookheremedia', event => {
+  if (event.detail === 'stop') stop();
+  else if (run && Boolean(run.paused) === (event.detail === 'play')) void toggleSpeechPause();
+  else if (!run && current && event.detail === 'play') void play(true);
+});
+
 function segmentAt(block, offset = 0) {
   return chapter.segments.findIndex(segment => {
     const last = segment.locations?.at(-1);
@@ -969,10 +978,7 @@ async function toggleSpeechPause() {
   try {
     if (nativePlayback || (androidSpeech && active.settings.provider === 'system')) {
       if (paused) androidSpeech.pause();
-      else {
-        androidSpeech.beginPlayback?.();
-        androidSpeech.resume();
-      }
+      else androidSpeech.resume();
     } else if (active.settings.provider !== 'system') {
       if (audioContext && audioContext.state !== 'closed') await (paused ? audioContext.suspend() : audioContext.resume());
     } else if (paused) window.speechSynthesis?.pause();
@@ -991,6 +997,13 @@ async function waitForSpeech(active) {
   while (run === active && active.paused) await active.pauseGate;
   return run === active;
 }
+function saveNarrationProgress(active, part, index, milliseconds) {
+  active.checkpoint = { chapter:part, segment:index, milliseconds, settings:active.settings };
+  if (current.id !== 'bookhere-practice') {
+    try { localStorage.setItem('bookhere.narration.' + current.id, JSON.stringify(active.checkpoint)); } catch {}
+  }
+}
+
 function nativeSegment(active, start, index = segmentIndex, part = chapterIndex) {
   return new Promise((resolve, reject) => {
     const id = crypto.randomUUID();
@@ -1005,7 +1018,12 @@ function nativeSegment(active, start, index = segmentIndex, part = chapterIndex)
     function receive(event) {
       const message = event.detail;
       if (message.id !== id) return;
-      if (message.kind === 'boundary' && chapterIndex === part) followSpeech(index, message.value);
+      if (message.kind === 'boundary' && run === active && chapterIndex === part) {
+        followSpeech(index, message.value);
+      }
+      if (message.kind === 'position' && run === active && chapterIndex === part) {
+        saveNarrationProgress(active, part, index, message.value);
+      }
       if (message.kind === 'end') finish();
       if (message.kind === 'error') finish(Error(`手机无法播放此段音频（${message.value}）。`));
     }
@@ -1020,7 +1038,7 @@ function systemSegment(active, segment, index = segmentIndex, part = chapterInde
   const lang = voice?.lang || (/\p{Script=Han}/u.test(segment.text) ? 'zh-CN' : (/\p{Script=Hiragana}|\p{Script=Katakana}/u.test(segment.text) ? 'ja-JP' : 'en-US'));
   const pitch = 2 ** (active.settings.pitch / 12);
   if (androidSpeech) return nativeSegment(active, id => {
-    androidSpeech.speak(id, segment.text, voice?.voiceURI || '', lang, active.settings.rate, pitch);
+    androidSpeech.speak(id, segment.text, voice?.voiceURI || '', lang, active.settings.rate, pitch, active.checkpoint?.milliseconds || 0);
   }, index, part);
   return new Promise((resolve, reject) => {
     if (!window.speechSynthesis) return reject(Error('当前浏览器没有系统语音接口。'));
@@ -1063,50 +1081,42 @@ async function queuedAndroidChapter(active, first) {
   const part = chapterIndex;
   const segments = chapter.segments;
   const system = active.settings.provider === 'system';
-  // Feed system speech several short segments at a time. Cloud generation keeps one lookahead.
-  const lookahead = system ? 7 : 1;
-  function enqueue(section, index, segment) {
-    const key = `${section}/${index}`;
-    if (active.nativeQueue.has(key)) return active.nativeQueue.get(key);
-    const entry = {};
-    entry.submitted = active.nativeTail.then(async () => {
-      if (run !== active) return;
-      if (system) {
-        entry.ended = systemSegment(active, segment, index, section);
-      } else {
-        const audio = await fetchSpeechBuffer(active, book, section, index);
-        active.buffers.delete(key);
-        if (run !== active) return;
-        entry.ended = nativeSegment(active, id => androidSpeech.playAudio(id, audio, segment.text.length), index, section);
-      }
-      entry.ended.catch(() => {});
-    });
-    entry.submitted.catch(() => {});
-    active.nativeTail = entry.submitted;
-    active.nativeQueue.set(key, entry);
-    return entry;
-  }
   for (let i = first; i < segments.length && run === active; i++) {
     if (!await waitForSpeech(active)) return;
-    const entry = enqueue(part, i, segments[i]);
+    const segment = segments[i];
+    const resume = active.checkpoint?.chapter === part && active.checkpoint.segment === i
+      ? active.checkpoint.milliseconds : 0;
+    saveNarrationProgress(active, part, i, resume);
     markSegment(i);
-    for (let j = i + 1; j <= Math.min(i + lookahead, segments.length - 1); j++) {
-      enqueue(part, j, segments[j]);
+    const key = `${part}/${i}`;
+    for (let attempt = 0; run === active; attempt++) {
+      try {
+        if (system) {
+          await systemSegment(active, segment, i, part);
+        } else {
+          const audio = await fetchSpeechBuffer(active, book, part, i);
+          if (!await waitForSpeech(active)) return;
+          if (i + 1 < segments.length) fetchSpeechBuffer(active, book, part, i + 1);
+          await nativeSegment(active, id => androidSpeech.playAudio(
+            id, audio, segment.text.length, active.checkpoint.milliseconds
+          ), i, part);
+        }
+        break;
+      } catch (error) {
+        if (run !== active) return;
+        active.buffers.delete(key);
+        // Permanent provider errors and throttling already handled by the provider surface immediately.
+        if (attempt >= 1 || (error.status && ![408, 502, 503, 504].includes(error.status))) throw error;
+        paintPlayer('朗读中断，正在重试…');
+        await new Promise(resolve => setTimeout(resolve, 3500));
+        if (!await waitForSpeech(active)) return;
+      }
     }
-    if (i + lookahead >= segments.length && book.chapters[part + 1]?.blocks && !active.nextChapterQueued.has(part)) {
-      active.nextChapterQueued.add(part);
-      const tail = active.nativeTail;
-      active.nextChapter = json(`/api/books/${book.id}/chapters/${part + 1}`)
-        .then(async next => {
-          await tail;
-          if (run === active && next.segments[0]) enqueue(part + 1, 0, next.segments[0]);
-        }).catch(() => {});
-    }
-    await entry.submitted;
-    await entry.ended;
-    active.nativeQueue.delete(`${part}/${i}`);
+    if (run !== active) return;
+    active.buffers.delete(key);
+    saveNarrationProgress(active, i + 1 < segments.length ? part : part + 1,
+      i + 1 < segments.length ? i + 1 : 0, 0);
   }
-  await active.nextChapter;
 }
 
 async function cloudChapter(active, first) {
@@ -1145,9 +1155,13 @@ async function cloudChapter(active, first) {
   }
 }
 async function play(fromScroll = false) {
-  if (!chapter?.segments.length) return;
+  if (!chapter?.segments.length || run) return;
   stopVoicePreview();
-  if (fromScroll) {
+  const checkpoint = nativePlayback && fromScroll ? stored('bookhere.narration.' + current.id, {}) : {};
+  const resume = checkpoint.chapter === chapterIndex && Number.isInteger(checkpoint.segment)
+    && chapter.segments[checkpoint.segment];
+  if (resume) segmentIndex = checkpoint.segment;
+  if (fromScroll && !resume) {
     const { block, offset } = currentLocation();
     const at = segmentAt(block, offset);
     if (at >= 0 && (pager?.paged || !chapter.segments[segmentIndex] ||
@@ -1155,7 +1169,8 @@ async function play(fromScroll = false) {
   }
   const active = {
     controller:new AbortController(), settings:{...speech}, sources:new Set(), buffers:new Map(),
-    nativeQueue:new Map(), nativeTail:Promise.resolve(), nextChapterQueued:new Set(), paused:false
+    checkpoint:resume && JSON.stringify(checkpoint.settings) === JSON.stringify(speech) ? checkpoint : null,
+    paused:false
   };
   run = active;
   paintPlayer(active.settings.provider === 'system' ? '正在启动系统语音…' : '正在准备音频…');
@@ -1169,7 +1184,7 @@ async function play(fromScroll = false) {
         await audioContext.resume();
       }
     } else if (!androidSpeech && window.speechSynthesis?.paused) window.speechSynthesis.resume();
-    androidSpeech?.beginPlayback?.();
+    androidSpeech?.beginPlayback?.(current.title, chapter.title);
     while (run === active) {
       if (!await waitForSpeech(active)) return;
       if (chapter.segments.length && nativePlayback) {
@@ -1185,7 +1200,7 @@ async function play(fromScroll = false) {
       if (chapterIndex + 1 >= current.chapters.length) break;
       if (!await openChapter(current,chapterIndex + 1,0,true)) return;
     }
-    if (run === active) { stop(); paintPlayer('已朗读完毕'); }
+    if (run === active) { localStorage.removeItem('bookhere.narration.' + current.id); stop(); paintPlayer('已朗读完毕'); }
   } catch (error) {
     if (run === active) { stop(); notify(error.message); }
   }
@@ -1223,6 +1238,8 @@ app.addEventListener('click', async event => {
     if (action === 'preview-voice') await playVoicePreview(item);
     if (action === 'download-offline-model') await downloadOfflineModel(item.dataset.model, 'importModel' in item.dataset);
     if (action === 'delete-cloned-voice') await deleteVoiceProfile(item);
+    if (action === 'check-update') window.BookHereAndroid?.checkUpdate?.();
+    if (action === 'install-update') window.BookHereAndroid?.installUpdate?.();
     if (action === 'open-tutorial') tutorial?.start(true);
     if (action === 'jump-page') openPageJump();
     if (action === 'reading-reference') openReadingReference();
@@ -1264,6 +1281,7 @@ app.addEventListener('click', async event => {
       const next = segmentIndex + (action === 'segment-next' ? 1 : -1);
       if (next < 0 || next >= chapter.segments.length) return;
       stop();
+      localStorage.removeItem('bookhere.narration.' + current.id);
       markSegment(next);
       if (playing) void play();
     }
@@ -1383,9 +1401,7 @@ async function turnPage(direction, animated = Boolean(mobile)) {
   } else if (!fixedPage) {
     const top = window.scrollY;
     const end = document.scrollingElement.scrollHeight - window.innerHeight;
-    const header = document.querySelector('.reader-top').offsetHeight;
-    const player = document.querySelector('.player').offsetHeight;
-    const distance = Math.max(100, window.innerHeight - header - player - 48);
+    const distance = Math.max(100, window.innerHeight - 48);
     if (direction > 0 ? top < end - 2 : top > 2) {
       window.scrollTo({ top:Math.min(end, Math.max(0, top + direction * distance)), behavior:animated ? 'smooth' : 'instant' });
       return;
@@ -1421,20 +1437,14 @@ window.addEventListener('bookherevolume', event => {
 window.addEventListener('bookhereback', () => { if (immersive) toggleImmersive(); });
 function toggleImmersive() {
   const reader = document.querySelector('.reader');
-  if (!reader || drawer) return;
-  const position = pager?.paged ? readingLocation : currentLocation();
+  if (!reader) return;
+  closeDrawer();
   immersive = !immersive;
   reader.dataset.immersive = String(immersive);
-  if (pager?.paged) {
-    readingLocation = position;
-    pager.reflow(appearance.mode,position);
-    if (!run) { record(position.block,position.offset); flushProgress(); }
-  }
-  revealReflowedPage(immersive);
 }
 let touchStart;
 app.addEventListener('pointerdown', event => {
-  if (!mobile || event.pointerType !== 'touch' || !event.isPrimary || drawer || tutorial?.running ||
+  if (!mobile || event.pointerType !== 'touch' || !event.isPrimary || tutorial?.running ||
       !event.target.closest('.reader') || event.target.closest('.reader-top,.reader-controls,.drawer,.player,button,input,select,a')) return;
   touchStart = { id:event.pointerId, x:event.clientX, y:event.clientY, started:performance.now() };
 });
@@ -1445,14 +1455,17 @@ app.addEventListener('pointerup', event => {
   if (touchStart?.id !== event.pointerId) return;
   const { x,y,started } = touchStart;
   touchStart = null;
-  if (!current || drawer || tutorial?.running || !window.getSelection()?.isCollapsed) return;
+  if (!current || tutorial?.running || !window.getSelection()?.isCollapsed) return;
   const dx = event.clientX - x;
   const dy = event.clientY - y;
-  if (Math.abs(dx) > 45 && Math.abs(dx) > Math.abs(dy) * 1.5) { void turnPage(dx < 0 ? 1 : -1); return; }
+  if (Math.abs(dx) > 45 && Math.abs(dx) > Math.abs(dy) * 1.5) {
+    if (!drawer) void turnPage(dx < 0 ? 1 : -1);
+    return;
+  }
   if (Math.abs(dx) > 12 || Math.abs(dy) > 12 || performance.now() - started > 450) return;
   const ratio = event.clientX / innerWidth;
-  if (ratio < .30 || ratio > .70) void turnPage(ratio < .30 ? -1 : 1);
-  else toggleImmersive();
+  if (ratio >= .30 && ratio <= .70) toggleImmersive();
+  else if (!drawer) void turnPage(ratio < .30 ? -1 : 1);
 });
 
 let layoutFrame;

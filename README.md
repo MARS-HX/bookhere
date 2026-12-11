@@ -9,6 +9,8 @@ BookHere is a local-first ebook reader with text-to-speech for Windows and Andro
 - **Android** (8.0 or later). Get the standalone APK from [GitHub Releases](https://github.com/MARS-HX/bookhere/releases). Install a recent version of Android System WebView. The app runs independently on your phone.
 - **Windows**. If you have the portable Windows ZIP, extract it and open `BookHere.exe`. To run from source, install Node.js 24 or later, run `npm ci`, then `npm run desktop`.
 
+On Android, open Display Settings → Software Update to check for releases. For a private repository, sign in on GitHub to download the APK, then select Install Update APK in the app. Android asks you to confirm the installation.
+
 ## Read and organize
 
 - Import DRM-free EPUB, KEPUB, PDF, TXT, Markdown, HTML, DOCX, CBZ, FB2, and FBZ. Desktop users can install Calibre to convert additional formats such as MOBI and AZW3.

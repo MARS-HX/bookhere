@@ -103,12 +103,12 @@
 
 .page-controls{display:none}
 .reader:is([data-mode=page],[data-mode=spread]){
-  display:grid;grid-template-rows:auto minmax(0,1fr);
+  display:grid;grid-template-rows:minmax(0,1fr);
   height:100dvh;min-height:0;overflow:hidden;
 }
 .reader:is([data-mode=page],[data-mode=spread]) .reader-copy{
-  display:grid;grid-template-rows:minmax(0,1fr) auto;
-  height:100%;min-height:0;padding:24px 0 90px;
+  position:relative;display:grid;grid-template-rows:minmax(0,1fr);
+  height:100%;min-height:0;padding:12px 0;
 }
 .reader[data-mode=spread] .reader-copy{
   width:min(calc(100% - 64px),calc(var(--reader-width,740px) * 1.58));
@@ -130,7 +130,8 @@
 .reader:is([data-mode=page],[data-mode=spread]) .page-strip img{max-height:52dvh;margin:8px auto}
 .reader:is([data-mode=page],[data-mode=spread]) .chapter-controls{display:none}
 .reader:is([data-mode=page],[data-mode=spread]) .page-controls{
-  display:flex;padding:10px 0 0;border-top:1px solid var(--border);margin-top:8px;
+  position:absolute;inset:auto 0 8px;z-index:2;
+  display:flex;padding:10px 0 0;border-top:1px solid var(--border);background:var(--surface);
 }
 .page-controls output{font-variant-numeric:tabular-nums;text-align:center}
 @media(max-width:580px){
@@ -196,6 +197,7 @@
 
 /* Keep overflowing columns out of the reader grid's intrinsic width. */
 .reader{width:100%;min-width:0}
+.reader-top{position:fixed;inset:0 0 auto}
 .reader:is([data-mode=page],[data-mode=spread]){grid-template-columns:minmax(0,1fr)}
 .reader-top,.reader-copy,.page-viewport,.page-strip,.reader-controls{min-width:0}
 .reader-top .actions{flex-shrink:0}
@@ -203,12 +205,17 @@
 .reader:is([data-mode=page],[data-mode=spread]) .page-viewport{overflow:hidden;overflow:clip}
 .reader:is([data-mode=page],[data-mode=spread]) .page-strip{width:100%}
 .reader[data-touch=true] .page-viewport{touch-action:pan-y}
-.reader[data-immersive=true] :is(.reader-top,.reader-controls,.player){visibility:hidden;pointer-events:none}
+.reader :is(.reader-top,.reader-controls,.player){
+  transition:opacity 180ms ease,scale 180ms ease,visibility 180ms;
+}
+.reader[data-immersive=true] :is(.reader-top,.reader-controls,.player){
+  opacity:0;scale:.96;visibility:hidden;pointer-events:none;
+}
+@media(prefers-reduced-motion:reduce){
+  .reader :is(.reader-top,.reader-controls,.player){transition:none}
+}
 .reader[data-immersive=true] .page-strip .help:has([data-action="pdf-view"]){visibility:hidden}
 @media(max-width:370px){.reader-top .actions{gap:3px}.reader-top{gap:8px}.reader-top .button{width:32px;min-height:34px}}
-.reader:is([data-mode=page],[data-mode=spread])[data-immersive=true] .reader-copy{padding:14px 0}
-.reader:is([data-mode=page],[data-mode=spread])[data-immersive=true] :is(.reader-top,.reader-controls){display:none}
-.reader:is([data-mode=page],[data-mode=spread])[data-immersive=true]{grid-template-rows:minmax(0,1fr)}
 
 #page-jump,#reading-reference{
   width:min(350px,calc(100% - 32px));padding:20px;border:1px solid var(--border);border-radius:14px;
@@ -217,3 +224,11 @@
 #page-jump::backdrop,#reading-reference::backdrop{background:#18251e85}
 #page-jump h2,#reading-reference h2{font-size:20px;margin-bottom:16px}
 .page-controls .page-counter{border-color:transparent;padding-inline:5px}
+
+.reader[data-touch=true] .reader-top{flex-wrap:wrap;gap:6px}
+.reader[data-touch=true] .reader-copy{padding-block:12px}
+.reader[data-touch=true] .chapter-controls{padding-bottom:12px}
+.reader[data-touch=true] .player{display:none}
+.reader-narration{margin-inline-start:auto}
+.reader:not([data-touch=true]) .page-controls{bottom:86px}
+.reader[data-touch=true] .drawer{max-height:calc(100dvh - 78px)}

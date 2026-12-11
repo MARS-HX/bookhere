@@ -10,6 +10,7 @@ import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
 import android.media.MediaPlayer;
+import android.media.session.PlaybackState;
 import android.speech.tts.TextToSpeech;
 import android.speech.tts.UtteranceProgressListener;
 import android.speech.tts.Voice;
@@ -47,6 +48,10 @@ public final class MainActivity extends Activity {
     private static final String READER = "https://bookhere.local/";
     private static final int PICK_BOOK = 20;
     private static final int PICK_MODEL = 21;
+    private static final int PICK_UPDATE = 22;
+    private static final int ALLOW_UPDATE = 23;
+    private static final String RELEASES = "https://github.com/MARS-HX/bookhere/releases";
+    private boolean checkingUpdate;
     private ReaderWebView view;
     private LinearLayout failure;
     private ValueCallback<Uri[]> fileSelection;
@@ -58,6 +63,8 @@ public final class MainActivity extends Activity {
     private java.io.File narrationFile;
     private String narrationId;
     private int narrationLength;
+    private int narrationStartMs;
+    private boolean narrationSeeking;
     private boolean narrationPaused;
     private boolean narrationPrepared;
     private final ArrayDeque<Runnable> narrationQueue = new ArrayDeque<>();
@@ -69,6 +76,7 @@ public final class MainActivity extends Activity {
             if (duration > 0) {
                 int character = (int) ((long) narrationLength * narration.getCurrentPosition() / duration);
                 speechEvent(narrationId,"boundary",character);
+                speechEvent(narrationId,"position",narration.getCurrentPosition());
             }
             playbackHandler.postDelayed(this,200);
         }
@@ -231,6 +239,17 @@ public final class MainActivity extends Activity {
 
     @Override protected void onActivityResult(int code, int result, Intent data) {
         super.onActivityResult(code, result, data);
+        if (code == ALLOW_UPDATE) {
+            if (getPackageManager().canRequestPackageInstalls()) pickUpdate();
+            return;
+        }
+        if (code == PICK_UPDATE) {
+            if (result == RESULT_OK && data != null && data.getData() != null) {
+                launchUpdateIntent(new Intent(Intent.ACTION_INSTALL_PACKAGE, data.getData())
+                        .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION));
+            }
+            return;
+        }
         if (code == PICK_MODEL && modelImportId != null) {
             String id = modelImportId;
             String model = modelImportKind;
@@ -281,6 +300,7 @@ public final class MainActivity extends Activity {
         playbackHandler.removeCallbacks(narrationProgress);
         narrationId = null;
         narrationPrepared = false;
+        narrationSeeking = false;
         if (narration != null) { narration.release(); narration = null; }
         if (narrationFile != null) { narrationFile.delete(); narrationFile = null; }
     }
@@ -307,8 +327,9 @@ public final class MainActivity extends Activity {
     }
 
     private void startNarrationPlayer() {
-        if (narration == null || !narrationPrepared || narrationPaused) return;
+        if (narration == null || !narrationPrepared || narrationPaused || narrationSeeking) return;
         narration.start();
+        NarrationService.playback(PlaybackState.STATE_PLAYING, narration.getCurrentPosition());
         playbackHandler.removeCallbacks(narrationProgress);
         playbackHandler.post(narrationProgress);
     }
@@ -325,7 +346,17 @@ public final class MainActivity extends Activity {
             narration.setOnPreparedListener(player -> {
                 if (player != narration) return;
                 narrationPrepared = true;
-                startNarrationPlayer();
+                if (narrationStartMs > 0 && narrationStartMs < player.getDuration()) {
+                    narrationSeeking = true;
+                    player.setOnSeekCompleteListener(seeked -> {
+                        if (seeked != narration) return;
+                        narrationSeeking = false;
+                        startNarrationPlayer();
+                    });
+                    player.seekTo(narrationStartMs, MediaPlayer.SEEK_CLOSEST);
+                } else {
+                    startNarrationPlayer();
+                }
             });
             narration.setOnCompletionListener(player -> finishNarration(id,"end",0));
             narration.setOnErrorListener((player,what,extra) -> { finishNarration(id,"error",what); return true; });
@@ -364,7 +395,146 @@ public final class MainActivity extends Activity {
             || first == 172 && second >= 16 && second <= 31;
     }
 
+    private String installedVersion() {
+        try { return getPackageManager().getPackageInfo(getPackageName(), 0).versionName; }
+        catch (android.content.pm.PackageManager.NameNotFoundException error) { return ""; }
+    }
+
+    private void launchUpdateIntent(Intent intent) {
+        try { startActivity(intent); }
+        catch (ActivityNotFoundException | SecurityException error) {
+            new android.app.AlertDialog.Builder(this).setMessage("无法打开更新或安装界面。")
+                    .setPositiveButton("关闭", null).show();
+        }
+    }
+
+    private void pickUpdate() {
+        try {
+            startActivityForResult(new Intent(Intent.ACTION_OPEN_DOCUMENT)
+                    .addCategory(Intent.CATEGORY_OPENABLE)
+                    .setType("application/vnd.android.package-archive"), PICK_UPDATE);
+        } catch (ActivityNotFoundException error) {
+            new android.app.AlertDialog.Builder(this).setMessage("找不到可选择 APK 的文件管理器。")
+                    .setPositiveButton("关闭", null).show();
+        }
+    }
+
+    private java.util.Optional<Long> updateVersion(String tag) {
+        java.util.regex.Matcher match = java.util.regex.Pattern
+                .compile("v?([0-9]{1,5})[.]([0-9]{1,5})[.]([0-9]{1,5})(-test)?").matcher(tag);
+        if (!match.matches()) return java.util.Optional.empty();
+        long version = Long.parseLong(match.group(1)) * 10000000000L
+                + Long.parseLong(match.group(2)) * 100000L + Long.parseLong(match.group(3));
+        return java.util.Optional.of(version * 2 + (match.group(4) == null ? 1 : 0));
+    }
+
+    private void checkUpdate(String token) {
+        if (checkingUpdate) return;
+        checkingUpdate = true;
+        new Thread(() -> {
+            String newest = "";
+            long highest = updateVersion(installedVersion()).orElse(0L);
+            boolean privateRepo = false;
+            String message;
+            HttpURLConnection request = null;
+            try {
+                request = (HttpURLConnection) new URL(
+                        "https://api.github.com/repos/MARS-HX/bookhere/releases?per_page=30").openConnection();
+                request.setInstanceFollowRedirects(false);
+                request.setConnectTimeout(8000);
+                request.setReadTimeout(12000);
+                request.setRequestProperty("Accept", "application/vnd.github+json");
+                if (!token.isEmpty()) request.setRequestProperty("Authorization", "Bearer " + token);
+                int status = request.getResponseCode();
+                privateRepo = status == 404 || status == 401;
+                if (status != 200) throw new java.io.IOException("HTTP " + status);
+                try (InputStream input = request.getInputStream();
+                     ByteArrayOutputStream output = new ByteArrayOutputStream()) {
+                    byte[] buffer = new byte[8192];
+                    int count;
+                    while ((count = input.read(buffer)) != -1) {
+                        if (output.size() + count > 2_000_000) throw new java.io.IOException();
+                        output.write(buffer, 0, count);
+                    }
+                    JSONArray releases = new JSONArray(output.toString("UTF-8"));
+                    for (int i = 0; i < releases.length(); i++) {
+                        JSONObject release = releases.getJSONObject(i);
+                        String tag = release.optString("tag_name");
+                        long version = updateVersion(tag).orElse(0L);
+                        if (version <= highest || release.optBoolean("draft")) continue;
+                        JSONArray assets = release.optJSONArray("assets");
+                        for (int j = 0; assets != null && j < assets.length(); j++) {
+                            JSONObject asset = assets.getJSONObject(j);
+                            if ("BookHere-Android-Test.apk".equals(asset.optString("name"))
+                                    && "uploaded".equals(asset.optString("state"))) {
+                                highest = version;
+                                newest = tag;
+                                break;
+                            }
+                        }
+                    }
+                }
+                message = newest.isEmpty() ? "当前已是可安装的最新版本。" : "发现新版本 " + newest + "。下载 APK 后，回到此书点击「安装更新 APK」。";
+            } catch (Exception error) {
+                message = privateRepo ? "GitHub 私有仓库需要授权。可在浏览器登录后查看发行版，或使用有仓库读取权限的令牌在应用内检查。"
+                        : "暂时无法连接 GitHub，请稍后重试，或在浏览器查看发行版。";
+            } finally {
+                if (request != null) request.disconnect();
+            }
+            final String result = message;
+            final String page = newest.isEmpty() ? RELEASES : RELEASES + "/tag/" + newest;
+            final boolean needsAccess = privateRepo;
+            runOnUiThread(() -> {
+                checkingUpdate = false;
+                if (isFinishing() || isDestroyed()) return;
+                android.app.AlertDialog.Builder dialog = new android.app.AlertDialog.Builder(this)
+                        .setTitle("检查更新").setMessage(result).setNegativeButton("关闭", null)
+                        .setPositiveButton("查看发行版", (ignored, which) ->
+                                launchUpdateIntent(new Intent(Intent.ACTION_VIEW, Uri.parse(page))));
+                if (needsAccess) dialog.setNeutralButton("输入令牌", (ignored, which) -> {
+                    android.widget.EditText input = new android.widget.EditText(this);
+                    input.setSingleLine(true);
+                    input.setInputType(android.text.InputType.TYPE_CLASS_TEXT
+                            | android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD);
+                    new android.app.AlertDialog.Builder(this).setTitle("GitHub 只读访问令牌")
+                            .setView(input).setNegativeButton("取消", null)
+                            .setPositiveButton("检查", (entry, button) -> {
+                                String value = input.getText().toString().trim();
+                                if (!value.isEmpty()) checkUpdate(value);
+                            }).show();
+                });
+                dialog.show();
+            });
+        }, "BookHere-update-check").start();
+    }
+
     private final class AndroidSpeech {
+        @JavascriptInterface public String appVersion() { return installedVersion(); }
+
+        @JavascriptInterface public void checkUpdate() { runOnUiThread(() -> MainActivity.this.checkUpdate("")); }
+
+        @JavascriptInterface public void installUpdate() {
+            runOnUiThread(() -> {
+                if (getPackageManager().canRequestPackageInstalls()) {
+                    pickUpdate();
+                } else {
+                    new android.app.AlertDialog.Builder(MainActivity.this)
+                            .setMessage("请先在系统设置允许「此书」安装 APK。")
+                            .setNegativeButton("取消", null)
+                            .setPositiveButton("打开设置", (dialog, which) -> {
+                                try {
+                                    startActivityForResult(new Intent(android.provider.Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
+                                            Uri.parse("package:" + getPackageName())), ALLOW_UPDATE);
+                                } catch (ActivityNotFoundException error) {
+                                    new android.app.AlertDialog.Builder(MainActivity.this)
+                                            .setMessage("请在系统设置中为「此书」开启安装应用权限。")
+                                            .setPositiveButton("关闭", null).show();
+                                }
+                            }).show();
+                }
+            });
+        }
+
         @JavascriptInterface public String offlineModels() {
             try { return offline.status().toString(); }
             catch (Exception error) { return "{}"; }
@@ -421,19 +591,32 @@ public final class MainActivity extends Activity {
             });
         }
 
-        @JavascriptInterface public void beginPlayback() {
-            startForegroundService(new Intent(MainActivity.this, NarrationService.class));
-            runOnUiThread(() -> { if (view != null) view.keepNarrationRunning(true); });
+        @JavascriptInterface public void beginPlayback(String title, String chapter) {
+            runOnUiThread(() -> {
+                NarrationService.attach(MainActivity.this);
+                try {
+                    startForegroundService(new Intent(MainActivity.this, NarrationService.class)
+                            .putExtra("title", title).putExtra("chapter", chapter));
+                } catch (IllegalStateException error) {
+                    android.util.Log.w("BookHereNarration", "Android blocked a background service start", error);
+                }
+                if (view != null) view.keepNarrationRunning(true);
+            });
+        }
+
+        @JavascriptInterface public void narrationMetadata(String title, String chapter) {
+            runOnUiThread(() -> NarrationService.metadata(title, chapter));
         }
 
         @JavascriptInterface public void setReaderFullscreen(boolean enabled) {
             runOnUiThread(() -> updateReaderFullscreen(enabled));
         }
 
-        @JavascriptInterface public void playAudio(String id, String base64, int length) {
+        @JavascriptInterface public void playAudio(String id, String base64, int length, int startMs) {
             queueNarration(() -> {
                 narrationId = id;
                 narrationLength = length;
+                narrationStartMs = startMs;
                 try {
                     narrationFile = java.io.File.createTempFile("narration-", ".audio", getCacheDir());
                     try (java.io.FileOutputStream output = new java.io.FileOutputStream(narrationFile)) {
@@ -514,10 +697,11 @@ public final class MainActivity extends Activity {
             return result.toString();
         }
 
-        @JavascriptInterface public void speak(String id, String text, String voiceId, String locale, float rate, float pitch) {
+        @JavascriptInterface public void speak(String id, String text, String voiceId, String locale, float rate, float pitch, int startMs) {
             queueNarration(() -> {
                 narrationId = id;
                 narrationLength = text.length();
+                narrationStartMs = startMs;
                 if (!speechReady || tts == null) { finishNarration(id,"error",TextToSpeech.ERROR_NOT_INSTALLED_YET); return; }
                 tts.setLanguage(Locale.forLanguageTag(locale));
                 if (!voiceId.isEmpty() && tts.getVoices() != null) {
@@ -540,13 +724,16 @@ public final class MainActivity extends Activity {
                 playbackHandler.removeCallbacks(narrationProgress);
                 if (narration != null && narrationPrepared && narration.isPlaying()) narration.pause();
                 if (view != null) view.keepNarrationRunning(false);
-                stopService(new Intent(MainActivity.this, NarrationService.class));
+                NarrationService.playback(PlaybackState.STATE_PAUSED,
+                        narrationPrepared && narration != null ? narration.getCurrentPosition() : PlaybackState.PLAYBACK_POSITION_UNKNOWN);
             });
         }
 
         @JavascriptInterface public void resume() {
             runOnUiThread(() -> {
                 narrationPaused = false;
+                if (view != null) view.keepNarrationRunning(true);
+                NarrationService.playback(PlaybackState.STATE_BUFFERING, PlaybackState.PLAYBACK_POSITION_UNKNOWN);
                 startNarrationPlayer();
                 advanceNarration();
             });
@@ -578,6 +765,11 @@ public final class MainActivity extends Activity {
                 stopService(new Intent(MainActivity.this, NarrationService.class));
             });
         }
+    }
+
+    void mediaCommand(String command) {
+        if ("play".equals(command) && view != null) view.keepNarrationRunning(true);
+        evaluate("window.dispatchEvent(new CustomEvent('bookheremedia',{detail:" + JSONObject.quote(command) + "}))");
     }
 
     private void updateReaderFullscreen(boolean enabled) {
