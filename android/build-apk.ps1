@@ -1,4 +1,4 @@
-param([string]$SdkRoot = $env:ANDROID_HOME)
+param([string]$SdkRoot = $env:ANDROID_HOME, [switch]$Standalone)
 
 $ErrorActionPreference = 'Stop'
 $PSNativeCommandUseErrorActionPreference = $true
@@ -66,9 +66,24 @@ Copy-Item -LiteralPath (Join-Path $root 'node_modules/pdfjs-dist/LICENSE') -Dest
 $res = Join-Path $build 'resources.zip'
 $unsigned = Join-Path $build 'unsigned.apk'
 $aligned = Join-Path $build 'aligned.apk'
-$apk = Join-Path $output 'BookHere-Android-Test.apk'
+$manifestPath = Join-Path $PSScriptRoot 'AndroidManifest.xml'
+$apkName = 'BookHere-Android-Test.apk'
+$keyName = 'android-test.jks'
+if ($Standalone) {
+    $manifest = [xml](Get-Content -LiteralPath $manifestPath -Raw -Encoding UTF8)
+    $ns = 'http://schemas.android.com/apk/res/android'
+    $manifest.manifest.SetAttribute('package', 'local.bookhere.mobile.standalone')
+    $manifest.manifest.application.SetAttribute('label', $ns, '此书（独立测试版）') | Out-Null
+    $manifest.manifest.application.activity.SetAttribute('name', $ns, 'local.bookhere.mobile.MainActivity') | Out-Null
+    $manifest.manifest.application.service.SetAttribute('name', $ns, 'local.bookhere.mobile.NarrationService') | Out-Null
+    $manifestPath = Join-Path $build 'AndroidManifest.xml'
+    $manifest.Save($manifestPath)
+    $apkName = 'BookHere-Android-Standalone-Test.apk'
+    $keyName = 'android-standalone-test.jks'
+}
+$apk = Join-Path $output $apkName
 & $buildTools.FullName compile --dir (Join-Path $PSScriptRoot 'res') -o $res
-& $buildTools.FullName link -o $unsigned --manifest (Join-Path $PSScriptRoot 'AndroidManifest.xml') -I $platform.FullName $res
+& $buildTools.FullName link -o $unsigned --manifest $manifestPath -I $platform.FullName $res
 $sources = @(Get-ChildItem -LiteralPath (Join-Path $PSScriptRoot 'src') -Filter '*.java' | Select-Object -ExpandProperty FullName)
 & $javac --release 8 -encoding UTF-8 -classpath (($platform.FullName + ';' + ($jars -join ';'))) -d $classes @sources
 $bytecode = @(Get-ChildItem -LiteralPath $classes -Recurse -Filter '*.class' | Select-Object -ExpandProperty FullName)
@@ -79,7 +94,7 @@ $bytecode = @(Get-ChildItem -LiteralPath $classes -Recurse -Filter '*.class' | S
 
 $keyDir = Join-Path $env:LOCALAPPDATA 'BookHere'
 New-Item -ItemType Directory -Force -Path $keyDir | Out-Null
-$keystore = Join-Path $keyDir 'android-test.jks'
+$keystore = Join-Path $keyDir $keyName
 if (!(Test-Path -LiteralPath $keystore)) {
     & $keytool -genkeypair -keystore $keystore -storepass android -keypass android -alias bookhere-test -keyalg RSA -keysize 2048 -validity 10000 -dname 'CN=BookHere Android Test'
 }

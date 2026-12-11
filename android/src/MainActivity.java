@@ -457,6 +457,8 @@ public final class MainActivity extends Activity {
                         output.write(buffer, 0, count);
                     }
                     JSONArray releases = new JSONArray(output.toString("UTF-8"));
+                    String apkName = getPackageName().equals("local.bookhere.mobile.standalone")
+                            ? "BookHere-Android-Standalone-Test.apk" : "BookHere-Android-Test.apk";
                     for (int i = 0; i < releases.length(); i++) {
                         JSONObject release = releases.getJSONObject(i);
                         String tag = release.optString("tag_name");
@@ -465,7 +467,7 @@ public final class MainActivity extends Activity {
                         JSONArray assets = release.optJSONArray("assets");
                         for (int j = 0; assets != null && j < assets.length(); j++) {
                             JSONObject asset = assets.getJSONObject(j);
-                            if ("BookHere-Android-Test.apk".equals(asset.optString("name"))
+                            if (apkName.equals(asset.optString("name"))
                                     && "uploaded".equals(asset.optString("state"))) {
                                 highest = version;
                                 newest = tag;
