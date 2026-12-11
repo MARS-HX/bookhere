@@ -52,7 +52,7 @@ async function epubFixture() {
 }
 
 test('books, original PDF, progress and audio cache work through HTTP', { timeout:30000 }, async t => {
-  const directory = await mkdtemp(path.join(tmpdir(),'bookhere-'));
+  const directory = await mkdtemp(path.join(tmpdir(),'.bookhere-'));
   const executable = process.env.FFMPEG || 'ffmpeg';
   const generated = await run(executable, ['-hide_banner','-loglevel','error','-f','lavfi','-i','sine=frequency=420:duration=0.2','-f','mp3','pipe:1'], { encoding:'buffer', windowsHide:true }).catch(() => null);
   let requests = 0;

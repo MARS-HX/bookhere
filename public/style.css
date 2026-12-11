@@ -232,3 +232,59 @@
 .reader-narration{margin-inline-start:auto}
 .reader:not([data-touch=true]) .page-controls{bottom:86px}
 .reader[data-touch=true] .drawer{max-height:calc(100dvh - 78px)}
+.companion-panel {
+  position: fixed;
+  top: 72px;
+  right: 16px;
+  bottom: 92px;
+  z-index: 3;
+  width: min(290px, calc(100vw - 32px));
+  overflow: auto;
+  padding: 16px;
+  border: 1px solid var(--border);
+  border-radius: 13px;
+  background: var(--panel);
+}
+.companion-panel h2 { margin: 0; font-size: 16px; }
+.companion-note { font-size: 14px; line-height: 1.75; white-space: pre-wrap; overflow-wrap: anywhere; }
+.companion-overview {
+  max-width: 780px;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 16px;
+  margin-bottom: 18px;
+}
+.companion-overview h2 { margin: 0 0 6px; }
+.companion-overview output { margin-left: 6px; font-size: 12px; color: var(--muted); font-weight: normal; }
+.companion-overview .help { margin: 0; }
+.companion-layout { max-width: 780px; }
+.companion-layout .settings-card { max-width: none; min-width: 0; }
+.companion-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0 12px; }
+.companion-grid > label { min-width: 0; }
+.companion-layout input { min-width: 0; max-width: 100%; }
+.companion-prompt { border-top: 1px solid var(--border); padding-top: 16px; margin-top: 4px; }
+.companion-prompt h2 { margin: 0; }
+.companion-prompt textarea {
+  width: 100%;
+  min-height: 120px;
+  resize: vertical;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 10px 12px;
+  font: inherit;
+  font-size: 14px;
+  line-height: 1.65;
+  color: inherit;
+  background: var(--surface);
+}
+.companion-prompt textarea:focus-visible { outline: 2px solid #748e62; outline-offset: 3px; }
+.companion-actions { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 13px; }
+@media (max-width: 495px) { .companion-grid { grid-template-columns: minmax(0, 1fr); } }
+.reader.with-companion > .drawer { z-index: 5; }
+@media (min-width: 930px) {
+  .reader.with-companion { padding-right: 316px; }
+}
+@media (max-width: 929px) {
+  .companion-panel { top: auto; max-height: min(44dvh, 360px); box-shadow: 0 9px 28px #18291d24; }
+}

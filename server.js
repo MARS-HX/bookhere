@@ -12,6 +12,7 @@ import { narrationSegments } from './lib/segments.js';
 import { availableProviders, sampleLocalVoice, synthesize } from './lib/tts.js';
 import { editClonedVoice } from './lib/tts-providers.js';
 import { samples } from './lib/samples.js';
+import { loadReadingCompanion } from './lib/reading-companion.js';
 import { bookChanges } from './public/book-management.js';
 
 const root = path.dirname(fileURLToPath(import.meta.url));
@@ -82,6 +83,31 @@ app.use('/api', (req, res, next) => {
 });
 app.use('/api/tts/config/hojo/voices', express.json({ limit:'3mb' }));
 app.use(express.json({ limit: '32kb' }));
+if (process.env.BOOKHERE_DESKTOP_SECRET) {
+  const companion = await loadReadingCompanion(data);
+  app.use('/api/reading-companion', (req, res, next) => {
+    res.set('Cache-Control', 'no-store');
+    next();
+  });
+  app.get('/api/reading-companion', (req, res) => res.json(companion.describe()));
+  app.put('/api/reading-companion', async (req, res) => {
+    res.json(await companion.update(req.body ?? {}));
+  });
+  app.post('/api/reading-companion/test', async (req, res) => {
+    await companion.generate({ title:'连接测试', chapter:'示例', excerpt:'灯塔用规律的闪光帮助船只识别海岸。' }, { test:true });
+    res.json({ ok:true });
+  });
+  app.post('/api/reading-companion', async (req, res) => {
+    const cancel = new AbortController();
+    res.once('close', () => cancel.abort());
+    try {
+      const reply = await companion.generate(req.body, { signal:cancel.signal });
+      if (!cancel.signal.aborted) res.json(reply);
+    } catch (error) {
+      if (!cancel.signal.aborted) throw error;
+    }
+  });
+}
 app.get('/api/books', async (req, res) => {
   const entries = await readdir(library, { withFileTypes: true });
   const ids = entries.filter(entry => entry.isDirectory() && /^[a-f0-9]{32}$/.test(entry.name)).map(entry => entry.name);
@@ -172,12 +198,12 @@ app.get('/api/books/:id/chapters/:chapter', async (req, res) => {
 });
 app.get('/api/books/:id/assets/:asset', (req, res) => {
   if (!/^[a-f0-9]{24}\.(jpg|png|gif|webp)$/.test(req.params.asset)) throw missing('找不到图片。');
-  res.sendFile(path.join(bookDir(req.params.id), req.params.asset));
+  res.sendFile(req.params.asset, { root:bookDir(req.params.id) });
 });
 app.get('/api/books/:id/source', async (req, res) => {
   const book = await loadBook(req.params.id);
   if (book.fixed !== 'pdf') throw missing('此书没有 PDF 原版。');
-  res.sendFile(path.join(bookDir(book.id), 'original.pdf'));
+  res.sendFile('original.pdf', { root:bookDir(book.id) });
 });
 app.put('/api/books/:id/progress', (req, res) => withBook(req.params.id, async () => {
   const book = await loadBook(req.params.id);
@@ -297,7 +323,9 @@ app.post('/api/books/:id/tts', async (req, res) => {
     const segment = chapter && narrationSegments(chapter)[Number(req.body.segment)];
     if (!segment) throw missing('当前段落没有可朗读的文字。');
     const filename = await synthesize(path.join(audioDirectory, book.id), segment.text, req.body, ttsConfig.env());
-    await new Promise((resolve, reject) => res.sendFile(filename, error => error ? reject(error) : resolve()));
+    await new Promise((resolve, reject) => {
+      res.sendFile(path.basename(filename), { root:path.dirname(filename) }, error => error ? reject(error) : resolve());
+    });
   })();
   jobs.add(job);
   try { await job; }

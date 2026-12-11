@@ -1,6 +1,7 @@
 import { clearPdf, showPdf } from './pdf-preview.js';
 import { createPager, speechLocation } from './pagination.js';
 import { createOnboarding } from './onboarding.js';
+import { createReadingCompanion } from './reading-companion.js';
 const app = document.querySelector('#app');
 const file = document.querySelector('#file');
 const toast = document.querySelector('#toast');
@@ -77,6 +78,21 @@ async function api(url, options) {
 }
 const json = (url, options) => api(url, options).then(r => r.json());
 const write = (method, body) => ({ method, headers: { 'Content-Type':'application/json' }, body:JSON.stringify(body) });
+const companionEndpoint = '/api/reading-companion';
+let companionSettings = location.protocol === 'bookhere:' ?
+  await json(companionEndpoint).catch(() => null) : null;
+const updateCompanion = createReadingCompanion(
+  (passage, signal) => json(companionEndpoint, { ...write('POST', passage), signal }),
+  () => {
+    if (!current || !chapter || tutorial?.running) return null;
+    const { block, offset } = currentLocation();
+    const excerpt = chapter.blocks.slice(block, block + 4).map((item, index) =>
+      (item.text || '').slice(index ? 0 : offset, (index ? 0 : offset) + 1200)
+    ).filter(Boolean).join('\n').slice(0, 1200).trim();
+    return excerpt && { title:current.title, chapter:chapter.title, excerpt, model:companionSettings.model,
+      provider:companionSettings.provider, endpoint:companionSettings.endpoint, prompt:companionSettings.prompt };
+  }
+);
 
 function notify(message) {
   toast.textContent = message;
@@ -101,6 +117,7 @@ function inCategory(book) {
   return !categoryFilter || categoryFilter === 'none' && !book.category || categoryFilter === `category:${book.category}`;
 }
 function renderShelf() {
+  queueMicrotask(() => updateCompanion());
   stopVoicePreview();
   immersive = false;
   syncVolumePaging();
@@ -114,13 +131,14 @@ function renderShelf() {
   app.innerHTML = `<div class="shell"><aside class="sidebar">
     <div class="brand"><div class="logo">${icon('book')}</div><div><strong>此书</strong><small>CISHU</small></div></div>
     <nav aria-label="主导航"><p class="nav-caption">阅读</p>${nav('shelf','我的书架','shelf')}${nav('recent','最近阅读','clock')}</nav>
-    <div class="side-foot">${nav('preferences','朗读设置','sound')}${nav('display','界面设置','settings')}</div>
+    <div class="side-foot">${companionSettings ? nav('companion-settings','阅读伴侣','book') : ''}${nav('preferences','朗读设置','sound')}${nav('display','界面设置','settings')}</div>
     </aside><main class="workspace">
-    <header class="pagehead"><div><h1>${({ shelf:'我的书架',recent:'最近阅读',preferences:'朗读设置',display:'界面设置' })[page]}</h1>
+    <header class="pagehead"><div><h1>${({ shelf:'我的书架',recent:'最近阅读',preferences:'朗读设置',display:'界面设置','companion-settings':'阅读伴侣' })[page]}</h1>
     ${page === 'shelf' ? `<p>共 ${shelf.length} 本书</p>` : ''}</div>
     ${libraryPage ? `<div class="actions"><label class="search">${icon('search')}<input id="search" type="search" placeholder="搜索书籍" aria-label="搜索书籍" value="${enc(search)}"></label>${button('import','导入书籍','plus','primary')}</div>` : ''}
     </header>
     ${page === 'preferences' ? `<div class="settings-card"><h2>语音服务</h2>${speechFields()}</div>` : page === 'display' ? displaySettings() :
+      page === 'companion-settings' ? companionFields() :
       `${latest && page === 'shelf' ? `<section class="hero"><div><div class="hero-kicker">${icon(latest.progress ? 'clock' : 'book')} ${latest.progress ? '继续阅读' : '开始阅读'}</div>
       <h2 class="hero-title">${enc(latest.title)}</h2><p>${enc(latest.author)} · ${enc(latest.chapters[latest.progress?.chapter || 0]?.title)}</p>
       <button class="button" data-book="${enc(latest.id)}">${latest.progress ? '回到书页' : '打开书籍'} ${icon('right')}</button></div>
@@ -532,6 +550,30 @@ audioCache.addEventListener('click', async event => {
 
 app.addEventListener('submit', async event => {
   const form = event.target;
+  if ('companionSettings' in form.dataset) {
+    event.preventDefault();
+    const submit = form.querySelector('[type="submit"]');
+    if (submit.disabled) return;
+    submit.disabled = true;
+    try {
+      Object.assign(companionSettings, await json(companionEndpoint, write('PUT', Object.fromEntries(new FormData(form)))));
+      if (form.isConnected) {
+        form.elements.apiKey.value = '';
+        form.elements.prompt.value = companionSettings.prompt;
+        form.elements.clearKey.checked = false;
+        form.elements.clearKey.closest('label').hidden = !companionSettings.hasKey;
+        form.elements.apiKey.placeholder = companionSettings.hasKey ? '已保存，留空保留' : '输入所选服务的 API 密钥';
+        form.querySelector('[data-action="companion-test"]').disabled = !companionSettings.ready;
+        paintCompanionToggle();
+      }
+      notify('模型和提示词已保存。');
+    } catch (error) {
+      notify(error.message);
+    } finally {
+      submit.disabled = false;
+    }
+    return;
+  }
   if ('cloneVoice' in form.dataset) {
     event.preventDefault();
     await importVoiceProfile(form);
@@ -638,6 +680,55 @@ async function testMimoConnection(trigger) {
   } finally {
     trigger.disabled = false;
   }
+}
+
+function modelOptions(provider) {
+  return companionSettings.providers.find(item => item.id === provider).models
+    .map(model => `<option value="${enc(model)}"></option>`).join('');
+}
+
+function paintCompanionToggle() {
+  const toggle = document.querySelector('.companion-overview [data-action="companion"]');
+  if (!toggle) return;
+  const enabled = companionSettings.enabled;
+  toggle.setAttribute('aria-pressed', String(enabled));
+  toggle.textContent = enabled ? '关闭' : '开启';
+  toggle.setAttribute('aria-label', enabled ? '关闭自动旁注' : '开启自动旁注');
+  toggle.closest('.companion-overview').querySelector('output').textContent = enabled ? '已开启' : '已关闭';
+}
+
+function companionFields() {
+  const { provider, model, endpoint, hasKey, enabled, ready, providers } = companionSettings;
+  return `<section class="settings-card companion-overview">
+    <div><h2>自动旁注 <output>${enabled ? '已开启' : '已关闭'}</output></h2>
+    <p class="help">开启后，BookHere 会把当前阅读位置附近的短摘录发送给所选模型。</p></div>
+    <button class="button primary" type="button" data-action="companion" aria-label="${enabled ? '关闭自动旁注' : '开启自动旁注'}" aria-pressed="${enabled}">${enabled ? '关闭' : '开启'}</button>
+    </section>
+    <div class="companion-layout">
+    <form class="settings-card" data-companion-settings>
+      <h2>模型与 API</h2>
+      <div class="companion-grid">
+      <label class="field">AI 服务<select name="provider">${options(providers.map(item => [item.id, item.name]), provider)}</select></label>
+      <label class="field">模型<input name="model" list="companion-models" maxlength="200" value="${enc(model)}" placeholder="选择或输入模型 ID" required></label>
+      <datalist id="companion-models">${modelOptions(provider)}</datalist>
+      <label class="field" ${provider !== 'custom' ? 'hidden' : ''}>API 地址
+        <input name="endpoint" type="url" value="${enc(endpoint)}" placeholder="https://example.com/v1" ${provider === 'custom' ? 'required' : ''}>
+      </label>
+      <label class="field">API 密钥<input name="apiKey" type="password" maxlength="2048" autocomplete="off"
+        placeholder="${hasKey ? '已保存，留空保留' : '输入所选服务的 API 密钥'}"></label>
+      <label class="field companion-clear" ${hasKey ? '' : 'hidden'}><span><input type="checkbox" name="clearKey"> 清除已保存的密钥</span></label>
+      </div>
+      <section class="companion-prompt">
+        <div class="drawer-heading"><h2><label for="companion-prompt">旁注提示词</label></h2>
+          <button class="button" type="button" data-action="companion-prompt-reset">恢复默认</button></div>
+        <p class="help" id="companion-prompt-help">可指定旁注关注的内容、语言和语气。留空会使用默认提示词。</p>
+        <textarea id="companion-prompt" name="prompt" maxlength="4000" rows="7" aria-describedby="companion-prompt-help">${enc(companionSettings.prompt)}</textarea>
+      </section>
+      <div class="companion-actions">
+        <button class="button primary" type="submit">保存设置</button>
+        <button class="button" type="button" data-action="companion-test" ${ready ? '' : 'disabled'}>测试已保存的配置</button>
+      </div>
+    </form></div>`;
 }
 
 function displaySettings() {
@@ -761,7 +852,7 @@ function renderReader() {
     block.heading ? `<h2 data-block="${i}">${enc(block.text)}</h2>` : `<p class="reading-text" data-block="${i}">${enc(block.text)}</p>`).join('');
   app.innerHTML = `<main class="reader reader-theme" data-touch="${Boolean(mobile)}" data-immersive="${immersive}"><header class="reader-top">
     ${button('shelf','书架','back')}<strong class="reader-title">${enc(current.title)}</strong>
-    <div class="actions">${button('contents','目录','list','icon')}${button('appearance','阅读外观','type','icon')}${button('speech','朗读设置','sound','icon')}${button('fullscreen','全屏阅读','fullscreen','icon')}</div>
+    <div class="actions">${button('contents','目录','list','icon')}${button('appearance','阅读外观','type','icon')}${button('speech','朗读设置','sound','icon')}${companionSettings ? button('companion','阅读伴侣','book','icon') : ''}${button('fullscreen','全屏阅读','fullscreen','icon')}</div>
     ${mobile ? `<div class="actions reader-narration" aria-label="朗读控制">${button('segment-prev','上一段','left','icon')}${button('play','开始朗读','play','icon')}${button('segment-next','下一段','right','icon')}</div>` : ''}
     </header>
     <article class="reader-copy"><div class="page-viewport"><div class="page-strip"><h1>${enc(chapter.title)}</h1>
@@ -775,6 +866,11 @@ function renderReader() {
     <span>${chapterIndex + 1} / ${current.chapters.length}</span>
     <button class="button" data-chapter="${chapterIndex + 1}" ${chapterIndex + 1 === current.chapters.length ? 'disabled' : ''}>下一节 ${icon('right')}</button></footer></article>
     <aside class="drawer" id="reader-drawer" aria-labelledby="drawer-title" hidden></aside>
+    ${companionSettings ? `<aside id="reader-companion" class="companion-panel" aria-labelledby="companion-title" hidden>
+      <header class="drawer-heading"><h2 id="companion-title">阅读伴侣</h2>${button('companion','关闭阅读伴侣','close','icon')}</header>
+      <p class="companion-note" role="status"></p>
+      <button type="button" class="button" data-action="companion-retry" hidden>重试</button>
+    </aside>` : ''}
     <div class="player" aria-label="朗读控制"><button class="button icon" data-action="segment-prev" title="上一段" aria-label="上一段">${icon('left')}</button>
     ${button('play','开始朗读','play','primary icon')}
     <button class="button icon" data-action="segment-next" title="下一段" aria-label="下一段">${icon('right')}</button>
@@ -791,6 +887,7 @@ function renderReader() {
   }
   applyAppearance();
   const reader = document.querySelector('.reader');
+  paintCompanion();
   pager = original || ['CBZ','CBR'].includes(current.format) ? null :
     createPager(reader, chapterIndex > 0, chapterIndex + 1 < current.chapters.length);
   pager?.reflow(appearance.mode, readingLocation);
@@ -800,6 +897,21 @@ function renderReader() {
   paintDrawer();
   paintPlayer();
   if (run) androidSpeech?.narrationMetadata?.(current.title, chapter.title);
+}
+
+function paintCompanion() {
+  if (!companionSettings) return;
+  const { enabled } = companionSettings;
+  const panel = document.querySelector('#reader-companion');
+  panel.hidden = !enabled;
+  panel.classList.toggle('reading-companion', enabled);
+  panel.closest('.reader').classList.toggle('with-companion', enabled);
+  const trigger = document.querySelector('.reader-top [data-action="companion"]');
+  trigger.setAttribute('aria-controls', panel.id);
+  trigger.setAttribute('aria-expanded', String(enabled));
+  trigger.setAttribute('aria-pressed', String(enabled));
+  if (enabled) requestAnimationFrame(() => updateCompanion());
+  else updateCompanion();
 }
 
 let nativeFullscreen = false;
@@ -833,6 +945,7 @@ window.addEventListener('bookherefullscreen', event => {
 function record(block, offset = 0) {
   if (!current || !chapter) return;
   readingLocation = { block, offset };
+  updateCompanion();
   if (current.id === 'bookhere-practice') return;
   position = { id: current.id, chapter: chapterIndex, block, offset };
   const progress = { chapter: chapterIndex, block, offset, updatedAt: new Date().toISOString() };
@@ -861,6 +974,7 @@ function scrollToLocation(location, behavior = 'instant') {
   else window.scrollTo(0,0);
 }
 window.addEventListener('scroll', () => {
+  if (run && !pager?.paged) updateCompanion();
   if (!current || run || !chapter || pager?.paged) return;
   record(visibleBlock());
   clearTimeout(scrollTimer);
@@ -1215,7 +1329,7 @@ app.addEventListener('click', async event => {
     if (item.dataset.book) return await openBook(item.dataset.book);
     if (item.dataset.chapter !== undefined) return await openChapter(current,Number(item.dataset.chapter));
     const action = item.dataset.action;
-    if (['shelf','recent','preferences','display'].includes(action)) {
+    if (['shelf','recent','preferences','display','companion-settings'].includes(action)) {
       if (nativeFullscreen) androidSpeech.setReaderFullscreen(false);
       if (document.fullscreenElement) await document.exitFullscreen();
       ++navigation;
@@ -1253,6 +1367,37 @@ app.addEventListener('click', async event => {
       if (drawer) tutorial?.observe(drawer);
     }
     if (action === 'close-drawer') closeDrawer();
+    if (action === 'companion') {
+      if (!companionSettings.ready) {
+        notify('请先到书架的「阅读伴侣」设置填写模型和 API 配置。');
+        return;
+      }
+      item.disabled = true;
+      try {
+        Object.assign(companionSettings, await json(companionEndpoint, write('PUT', { enabled:!companionSettings.enabled })));
+        if (current) {
+          paintCompanion();
+          document.querySelector('.reader-top [data-action="companion"]')?.focus({ preventScroll:true });
+        } else paintCompanionToggle();
+      } finally {
+        item.disabled = false;
+      }
+    }
+    if (action === 'companion-prompt-reset') {
+      const prompt = item.form.elements.prompt;
+      prompt.value = companionSettings.defaultPrompt;
+      prompt.focus();
+    }
+    if (action === 'companion-test') {
+      item.disabled = true;
+      try {
+        await json(companionEndpoint + '/test', write('POST', {}));
+        notify('连接成功，模型已返回测试结果。');
+      } finally {
+        item.disabled = false;
+      }
+    }
+    if (action === 'companion-retry') updateCompanion(0);
     if (action === 'fullscreen') {
       fullscreenAnchor = pager?.paged ? readingLocation : null;
       if (androidSpeech?.setReaderFullscreen) androidSpeech.setReaderFullscreen(!nativeFullscreen);
@@ -1292,6 +1437,21 @@ function change(event) {
   const value = target.type === 'range' ? Number(target.value) : target.value;
   const output = target.parentElement?.querySelector('[data-output]');
   if (output) output.textContent = value;
+  if (target.name === 'provider' && target.form?.matches('[data-companion-settings]')) {
+    const form = target.form;
+    const same = value === companionSettings.provider;
+    const custom = value === 'custom';
+    form.elements.model.value = same ? companionSettings.model : companionSettings.providers.find(item => item.id === value).models[0] || '';
+    form.querySelector('datalist').innerHTML = modelOptions(value);
+    form.elements.endpoint.value = same ? companionSettings.endpoint : '';
+    form.elements.endpoint.required = custom;
+    form.elements.endpoint.closest('label').hidden = !custom;
+    form.elements.apiKey.value = '';
+    const hasKey = same && companionSettings.hasKey;
+    form.elements.apiKey.placeholder = hasKey ? '已保存，留空保留' : '输入所选服务的 API 密钥';
+    form.elements.clearKey.checked = false;
+    form.elements.clearKey.closest('label').hidden = !hasKey;
+  }
   if (target.id === 'search') { search = value; renderBooks(); }
   if (target.id === 'order') { if (page !== 'recent') order = value; renderBooks(); }
   if (target.id === 'category-filter') {
@@ -1382,6 +1542,7 @@ pageJump.addEventListener('submit', event => {
   if (!pager?.paged || !pager.go(Number(new FormData(event.target).get('page')))) return;
   const { block, offset } = pager.currentLocation();
   if (!run) { record(block,offset); flushProgress(); }
+  else updateCompanion();
   pageJump.close();
 });
 
@@ -1395,7 +1556,7 @@ async function turnPage(direction, animated = Boolean(mobile)) {
       if (!run) {
         record(block, offset);
         flushProgress();
-      }
+      } else updateCompanion();
       return;
     }
   } else if (!fixedPage) {
