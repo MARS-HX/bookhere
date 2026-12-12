@@ -833,7 +833,7 @@ public final class MainActivity extends Activity {
     @Override public void onBackPressed() {
         if (readerFullscreen) updateReaderFullscreen(false);
         else if (fullscreen != null) exitFullscreen();
-        else view.evaluateJavascript("(() => {const tour=document.querySelector('.tutorial-card:not([hidden]) [data-tutorial=skip]'); if(tour){tour.click();return true;} const modal=document.querySelector('dialog[open]'); if(modal){if(!modal.dataset.busy)modal.close();return true;} const companion=document.querySelector('#reader-companion:not([hidden]) header [data-action=companion]'); if(companion){companion.click();return true;} if(document.querySelector('.reader[data-immersive=true]')){window.dispatchEvent(new Event('bookhereback'));return true;} const back=document.querySelector('.reader-top [data-action=shelf]'); if(!back)return false; back.click(); return true})()",
+        else view.evaluateJavascript("(() => {const tour=document.querySelector('.tutorial-card:not([hidden]) [data-tutorial=skip]'); if(tour){tour.click();return true;} const modal=document.querySelector('dialog[open]'); if(modal){if(!modal.dataset.busy)modal.close();return true;} const companion=document.querySelector('#reader-companion:not([hidden]) header [data-action=reader-tools], #reader-drawer:not([hidden]) header [data-action=reader-tools]'); if(companion){companion.click();return true;} if(document.querySelector('.reader[data-immersive=true]')){window.dispatchEvent(new Event('bookhereback'));return true;} const back=document.querySelector('.reader-top [data-action=shelf]'); if(!back)return false; back.click(); return true})()",
             result -> { if (!"true".equals(result)) finish(); });
     }
 

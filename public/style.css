@@ -302,11 +302,6 @@
 .reader-tools-inner{flex-wrap:wrap;overflow:hidden}
 .reader-tools-inner .button{margin-top:6px}
 .reader-tools-inner .actions{display:contents}
-.reader-tools-restore{display:none}
-.reader[data-touch=true][data-immersive=true] .reader-tools-restore{
-  display:inline-flex;position:fixed;top:6px;right:10px;z-index:2;
-  padding:4px 8px;min-height:32px;
-}
 .reader[data-touch=true] .companion-panel{
   top:auto;bottom:8px;left:8px;right:8px;width:auto;
   max-height:min(63dvh,540px);z-index:4;

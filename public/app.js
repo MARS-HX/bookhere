@@ -2,6 +2,7 @@ import { clearPdf, showPdf, pdfPageImage } from './pdf-preview.js';
 import { createPager, speechLocation } from './pagination.js';
 import { createOnboarding } from './onboarding.js';
 import { createReadingCompanion, renderCompanionAnswer } from './reading-companion.js';
+import { interfaceLanguage, translateInterface } from './interface-language.js';
 const app = document.querySelector('#app');
 const file = document.querySelector('#file');
 const toast = document.querySelector('#toast');
@@ -13,6 +14,7 @@ const androidSpeech = window.BookHereAndroid;
 const nativePlayback = Boolean(androidSpeech?.playAudio);
 const mobile = location.hostname === 'bookhere.local' ? await import('/mobile/local-api.js') : null;
 if (mobile) mobile.configureMobileFilePicker(file);
+translateInterface(Boolean(mobile));
 function systemVoices() {
   if (androidSpeech) {
     try { return JSON.parse(androidSpeech.voices()); } catch { return []; }
@@ -172,7 +174,7 @@ function renderShelf() {
   syncVolumePaging();
   pager = null;
   clearPdf();
-  document.title = '此书 · 阅读器';
+  document.title = mobile && interfaceLanguage() === 'en' ? 'BookHere' : '此书 · 阅读器';
   const libraryPage = page === 'shelf' || page === 'recent';
   const names = categories();
   if (categoryFilter.startsWith('category:') && !names.includes(categoryFilter.slice(9))) categoryFilter = '';
@@ -850,6 +852,10 @@ function companionFields() {
 function displaySettings() {
   return `<div class="display-settings"><section class="settings-card">
     <fieldset class="appearance-group"><legend>书架与菜单</legend>
+    ${mobile ? `<label class="field">界面语言<select id="interface-language">
+      <option value="zh-CN" ${interfaceLanguage() === 'zh-CN' ? 'selected' : ''}>简体中文</option>
+      <option value="en" ${interfaceLanguage() === 'en' ? 'selected' : ''}>English</option>
+    </select></label>` : ''}
     ${appearanceChoices('interface','界面主题',[['light','浅色'],['dark','深色'],['system','跟随系统']])}</fieldset>
     ${appearanceFields()}${mobile ? `<section class="tutorial-settings"><h2>帮助</h2>${button('open-tutorial','重新查看使用教程','book')}</section><section class="tutorial-settings"><h2>软件更新</h2><p>当前版本 ${window.BookHereAndroid?.appVersion?.() || '—'}</p>${button('check-update','检查更新','settings')} ${button('install-update','安装更新 APK','settings')}</section>` : ''}</section><section class="settings-card preview-card">
     <h2>阅读预览</h2><div class="reader-theme reading-preview"><h3>潮汐来信</h3>
@@ -908,7 +914,7 @@ function paintDrawer() {
   }
   if (!drawer) { tutorial?.refresh(); return; }
   const title = { contents:'目录', appearance:'阅读外观', speech:'朗读设置' }[drawer];
-  panel.innerHTML = `<header class="drawer-heading"><h2 id="drawer-title">${title}</h2>${button('close-drawer','关闭面板','close','icon')}</header>` + (
+  panel.innerHTML = `<header class="drawer-heading"><h2 id="drawer-title">${title}</h2>${mobile ? button('reader-tools','收起面板和工具栏','close','icon') : button('close-drawer','关闭面板','close','icon')}</header>` + (
     drawer === 'contents' ? `<div class="contents">${mobile ? button('reading-reference','查阅背景资料','search') : ''}${current.chapters.map((item,i) => `<button class="button ${i === chapterIndex ? 'active' : ''}" data-chapter="${i}" ${i === chapterIndex ? 'aria-current="location"' : ''}>${enc(item.title)}</button>`).join('')}</div>` :
     drawer === 'appearance' ? appearanceFields() : speechFields()
   );
@@ -975,7 +981,6 @@ function renderReader() {
     <div class="actions">${button('contents','目录','list','icon')}${button('appearance','阅读外观','type','icon')}${button('speech','朗读设置','sound','icon')}${companionSettings ? button('companion','阅读伴侣','book','icon') : ''}${button('fullscreen','全屏阅读','fullscreen','icon')}</div>
     ${mobile ? `<div class="actions reader-narration" aria-label="朗读控制">${button('segment-prev','上一段','left','icon')}${button('play','开始朗读','play','icon')}${button('segment-next','下一段','right','icon')}</div></div></div>` : ''}
     </header>
-    ${mobile ? '<button type="button" class="button reader-tools-restore" data-action="reader-tools-restore" aria-controls="reader-tools">展开工具栏</button>' : ''}
     <article class="reader-copy"><div class="page-viewport"><div class="page-strip"><h1>${enc(chapter.title)}</h1>
     ${current.fixed === 'pdf' ? `<div class="help">${button('pdf-view',original ? '文字版' : 'PDF 原版','book')}</div>` : ''}
     ${desktopPdf ? '<canvas id="pdf-page" aria-label="PDF 原版"></canvas>' : original ? `<iframe title="PDF 原版" src="${pdfSource}#page=${chapterIndex + 1}"></iframe>` :
@@ -990,7 +995,7 @@ function renderReader() {
     ${companionSettings ? `<aside id="reader-companion" class="companion-panel" aria-labelledby="companion-title" hidden>
       <header class="drawer-heading"><h2 id="companion-title">阅读伴侣</h2><div class="actions">
       ${mobile ? button('companion-size','扩大问答区','fullscreen','icon') : ''}
-      ${button('companion','关闭阅读伴侣','close','icon')}</div></header>
+      ${mobile ? button('reader-tools','收起面板和工具栏','close','icon') : button('companion','关闭阅读伴侣','close','icon')}</div></header>
       ${mobile ? `<form data-companion-question>
         <div class="companion-messages" role="log" aria-label="问答记录" aria-live="polite"></div>
         <div class="companion-suggestions">
@@ -1515,9 +1520,9 @@ app.addEventListener('click', async event => {
       if (drawer) tutorial?.observe(drawer);
     }
     if (action === 'close-drawer') closeDrawer();
-    if (action === 'reader-tools' || action === 'reader-tools-restore') {
-      if (immersive) toggleImmersive();
-      setReaderTools(action === 'reader-tools-restore' || !readerToolsExpanded);
+    if (action === 'reader-tools') {
+      if (readerToolsExpanded) toggleImmersive();
+      else setReaderTools(true);
     }
     if (action === 'companion-size') {
       const expanded = item.closest('.companion-panel').classList.toggle('companion-large');
@@ -1611,6 +1616,13 @@ app.addEventListener('click', async event => {
 });
 function change(event) {
   const target = event.target;
+  if (mobile && target.id === 'interface-language') {
+    if (['en','zh-CN'].includes(target.value)) {
+      localStorage.setItem('bookhere.interfaceLanguage', target.value);
+      location.reload();
+    }
+    return;
+  }
   const value = target.type === 'range' ? Number(target.value) : target.value;
   const output = target.parentElement?.querySelector('[data-output]');
   if (output) output.textContent = value;
@@ -1779,13 +1791,12 @@ function setReaderTools(expanded) {
   if (!tools) return;
   tools.dataset.expanded = String(expanded);
   tools.inert = !expanded;
-  const toggle = document.querySelector('[data-action="reader-tools"]');
+  const toggle = document.querySelector('.reader-bar [data-action="reader-tools"]');
   toggle.textContent = expanded ? '收起工具栏' : '展开工具栏';
   toggle.setAttribute('aria-expanded', String(expanded));
   if (!expanded) {
     closeDrawer();
     setMobileCompanion(false);
-    toggle.focus({ preventScroll:true });
   }
 }
 
@@ -1794,7 +1805,7 @@ function toggleImmersive() {
   if (!reader) return;
   closeDrawer();
   immersive = !immersive;
-  if (mobile && immersive) setReaderTools(false);
+  if (mobile) setReaderTools(!immersive);
   reader.dataset.immersive = String(immersive);
 }
 let touchStart;
