@@ -54,3 +54,71 @@ export function createReadingCompanion(request, context) {
   });
   return schedule;
 }
+
+function inlineAnswer(node, text) {
+  const pattern = /(`[^`\n]+`|\*\*[^*\n]+\*\*|__[^_\n]+__)/g;
+  let offset = 0;
+  for (const match of text.matchAll(pattern)) {
+    node.append(text.slice(offset, match.index));
+    const token = match[0];
+    const element = document.createElement(token.startsWith('`') ? 'code' : 'strong');
+    element.textContent = token.startsWith('`') ? token.slice(1, -1) : token.slice(2, -2);
+    node.append(element);
+    offset = match.index + token.length;
+  }
+  node.append(text.slice(offset));
+}
+
+// Build elements directly. Model output never becomes HTML or clickable URLs.
+export function renderCompanionAnswer(node, text) {
+  const lines = text.replace(/\r\n?/g, '\n').split('\n');
+  let paragraph = [];
+  let list;
+  function flush() {
+    if (!paragraph.length) return;
+    const item = document.createElement('p');
+    inlineAnswer(item, paragraph.join('\n'));
+    node.append(item);
+    paragraph = [];
+  }
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i];
+    const heading = line.match(/^\s{0,3}#{1,6}\s+(.+)$/);
+    const bullet = line.match(/^\s{0,3}(?:([-+*])|(\d+)[.)])\s+(.+)$/);
+    if (!bullet) list = null;
+    if (/^\s{0,3}(?:```|~~~)/.test(line)) {
+      flush();
+      const fence = line.trimStart().slice(0, 3);
+      const block = [];
+      while (i + 1 < lines.length && !lines[i + 1].trimStart().startsWith(fence)) block.push(lines[++i]);
+      if (i + 1 < lines.length) i++;
+      const pre = document.createElement('pre');
+      const code = document.createElement('code');
+      code.textContent = block.join('\n');
+      pre.append(code);
+      node.append(pre);
+    } else if (heading || /^\s*>\s?/.test(line)) {
+      flush();
+      const item = document.createElement(heading ? 'h3' : 'blockquote');
+      inlineAnswer(item, heading ? heading[1] : line.replace(/^\s*>\s?/, ''));
+      node.append(item);
+    } else if (bullet) {
+      flush();
+      const tag = bullet[2] ? 'OL' : 'UL';
+      if (list?.tagName !== tag) {
+        list = document.createElement(tag);
+        if (bullet[2]) list.start = Number(bullet[2]);
+        node.append(list);
+      }
+      const item = document.createElement('li');
+      inlineAnswer(item, bullet[3]);
+      list.append(item);
+    } else if (/^\s*(?:-{3,}|_{3,}|\*{3,})\s*$/.test(line) || !line.trim()) {
+      flush();
+      if (line.trim()) node.append(document.createElement('hr'));
+    } else {
+      paragraph.push(line);
+    }
+  }
+  flush();
+}

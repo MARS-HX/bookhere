@@ -1,7 +1,7 @@
-import { clearPdf, showPdf } from './pdf-preview.js';
+import { clearPdf, showPdf, pdfPageImage } from './pdf-preview.js';
 import { createPager, speechLocation } from './pagination.js';
 import { createOnboarding } from './onboarding.js';
-import { createReadingCompanion } from './reading-companion.js';
+import { createReadingCompanion, renderCompanionAnswer } from './reading-companion.js';
 const app = document.querySelector('#app');
 const file = document.querySelector('#file');
 const toast = document.querySelector('#toast');
@@ -63,6 +63,55 @@ let immersive = false;
 let selectedReferenceText = '';
 let navigation = 0, run, audioContext, toastTimer, scrollTimer, position, savePending = Promise.resolve();
 let pdfOriginal = false;
+let readerToolsExpanded = false;
+let companionOpen = false;
+const companionChats = new Map();
+
+function mobileChat() {
+  if (!companionChats.has(current.id)) {
+    if (companionChats.size >= 16) companionChats.delete(companionChats.keys().next().value);
+    companionChats.set(current.id, { turns:[], pending:false, status:'' });
+  }
+  return companionChats.get(current.id);
+}
+
+function paintMobileChat() {
+  const form = document.querySelector('[data-companion-question]');
+  if (!form || !current) return;
+  const chat = mobileChat();
+  const list = form.querySelector('.companion-messages');
+  list.replaceChildren();
+  for (const { question, answer } of chat.turns) {
+    for (const [name, message] of [['你', question], ['阅读伴侣', answer]]) {
+      if (!message) continue;
+      const line = document.createElement(name === '你' ? 'p' : 'div');
+      line.className = name === '你' ? 'chat-user' : 'chat-answer';
+      if (name === '你') line.textContent = message;
+      else renderCompanionAnswer(line, message);
+      line.setAttribute('aria-label', name);
+      list.append(line);
+    }
+  }
+  list.scrollTop = list.scrollHeight;
+  form.querySelector('[role="status"]').textContent = chat.status;
+  form.querySelector('[type="submit"]').disabled = chat.pending;
+}
+
+function setMobileCompanion(open) {
+  if (!mobile) return;
+  companionOpen = open && readerToolsExpanded && !immersive;
+  const panel = document.querySelector('#reader-companion');
+  if (!panel) return;
+  panel.hidden = !companionOpen;
+  panel.closest('.reader').classList.toggle('mobile-companion-open', companionOpen);
+  document.querySelector('.reader-top [data-action="companion"]')
+    ?.setAttribute('aria-expanded', String(companionOpen));
+  if (companionOpen) paintMobileChat();
+}
+
+function imageOnlyPdf() {
+  return current?.fixed === 'pdf' && chapter && !chapter.blocks.some(block => block.text?.trim());
+}
 let turningPage = false;
 let pager;
 let readingLocation = { block:0, offset:0 };
@@ -79,7 +128,7 @@ async function api(url, options) {
 const json = (url, options) => api(url, options).then(r => r.json());
 const write = (method, body) => ({ method, headers: { 'Content-Type':'application/json' }, body:JSON.stringify(body) });
 const companionEndpoint = '/api/reading-companion';
-let companionSettings = location.protocol === 'bookhere:' ?
+let companionSettings = mobile || location.protocol === 'bookhere:' ?
   await json(companionEndpoint).catch(() => null) : null;
 const updateCompanion = createReadingCompanion(
   (passage, signal) => json(companionEndpoint, { ...write('POST', passage), signal }),
@@ -550,6 +599,73 @@ audioCache.addEventListener('click', async event => {
 
 app.addEventListener('submit', async event => {
   const form = event.target;
+  if ('companionQuestion' in form.dataset) {
+    event.preventDefault();
+    const submit = form.querySelector('[type="submit"]');
+    if (submit.disabled || !companionOpen || !companionSettings?.enabled || !current || !chapter) return;
+    const chat = mobileChat();
+    if (chat.pending) return;
+    const question = form.elements.question.value.trim();
+    const { block, offset } = currentLocation();
+    const selection = window.getSelection();
+    const viewport = document.querySelector('.page-viewport');
+    const selected = viewport?.contains(selection?.anchorNode) && viewport.contains(selection.focusNode)
+      ? selection.toString().slice(0, 1200) : '';
+    const excerpt = selected.trim() || chapter.blocks.slice(block, block + 4).map((item, index) =>
+      (item.text || '').slice(index ? 0 : offset, (index ? 0 : offset) + 1200)
+    ).filter(Boolean).join('\n').slice(0, 1200).trim();
+    const answer = form.querySelector('[role="status"]');
+    if (!question) { answer.textContent = '请输入问题。'; return; }
+    const payload = { question, excerpt, history:chat.turns.filter(turn => turn.answer).slice(-3)
+      .map(turn => ({ question:turn.question, answer:turn.answer.slice(0, 800) })) };
+    const includePage = form.elements.includePage;
+    if (imageOnlyPdf() && !includePage?.checked) {
+      answer.textContent = '请先勾选随问题发送当前页图像。';
+      return;
+    }
+    if (includePage?.checked) {
+      const bookId = current.id;
+      const page = chapterIndex + 1;
+      submit.disabled = true;
+      answer.textContent = '正在生成清晰的页面图像…';
+      try {
+        payload.image = await pdfPageImage(document.querySelector('#pdf-page'), page,
+          () => api(`/api/books/${enc(bookId)}/source`).then(response => response.arrayBuffer()));
+        if (!form.isConnected || !companionOpen || current?.id !== bookId || chapterIndex + 1 !== page) return;
+        payload.excerpt = '';
+        includePage.checked = false;
+      } catch (error) {
+        answer.textContent = error.message;
+        return;
+      } finally {
+        submit.disabled = false;
+      }
+    } else if (!excerpt) {
+      answer.textContent = '当前页没有可发送的正文。';
+      return;
+    }
+    const bookId = current.id;
+    const turn = { question, answer:'' };
+    chat.turns.push(turn);
+    if (chat.turns.length > 30) chat.turns.shift();
+    chat.pending = true;
+    chat.status = '正在请求回答…';
+    form.elements.question.value = '';
+    paintMobileChat();
+    try {
+      const result = await json(companionEndpoint, write('POST', payload));
+      turn.answer = result.answer;
+      chat.status = result.truncated ? '回答达到输出上限，可以继续追问。' : '';
+    } catch (error) {
+      chat.turns = chat.turns.filter(item => item !== turn);
+      chat.status = error.message;
+      if (form.isConnected && !form.elements.question.value) form.elements.question.value = question;
+    } finally {
+      chat.pending = false;
+      if (current?.id === bookId) paintMobileChat();
+    }
+    return;
+  }
   if ('companionSettings' in form.dataset) {
     event.preventDefault();
     const submit = form.querySelector('[type="submit"]');
@@ -693,16 +809,16 @@ function paintCompanionToggle() {
   const enabled = companionSettings.enabled;
   toggle.setAttribute('aria-pressed', String(enabled));
   toggle.textContent = enabled ? '关闭' : '开启';
-  toggle.setAttribute('aria-label', enabled ? '关闭自动旁注' : '开启自动旁注');
+  toggle.setAttribute('aria-label', enabled ? (mobile ? '关闭阅读伴侣' : '关闭自动旁注') : (mobile ? '开启阅读伴侣' : '开启自动旁注'));
   toggle.closest('.companion-overview').querySelector('output').textContent = enabled ? '已开启' : '已关闭';
 }
 
 function companionFields() {
   const { provider, model, endpoint, hasKey, enabled, ready, providers } = companionSettings;
   return `<section class="settings-card companion-overview">
-    <div><h2>自动旁注 <output>${enabled ? '已开启' : '已关闭'}</output></h2>
-    <p class="help">开启后，BookHere 会把当前阅读位置附近的短摘录发送给所选模型。</p></div>
-    <button class="button primary" type="button" data-action="companion" aria-label="${enabled ? '关闭自动旁注' : '开启自动旁注'}" aria-pressed="${enabled}">${enabled ? '关闭' : '开启'}</button>
+    <div><h2>${mobile ? '手动问答' : '自动旁注'} <output>${enabled ? '已开启' : '已关闭'}</output></h2>
+    <p class="help">${mobile ? '只有开启并主动提交问题时，才会把问题和当前阅读位置附近的短摘录发送给所选服务。测试配置使用合成摘录。' : '开启后，BookHere 会把当前阅读位置附近的短摘录发送给所选模型。'}</p></div>
+    <button class="button primary" type="button" data-action="companion" aria-label="${enabled ? (mobile ? '关闭阅读伴侣' : '关闭自动旁注') : (mobile ? '开启阅读伴侣' : '开启自动旁注')}" aria-pressed="${enabled}">${enabled ? '关闭' : '开启'}</button>
     </section>
     <div class="companion-layout">
     <form class="settings-card" data-companion-settings>
@@ -719,9 +835,9 @@ function companionFields() {
       <label class="field companion-clear" ${hasKey ? '' : 'hidden'}><span><input type="checkbox" name="clearKey"> 清除已保存的密钥</span></label>
       </div>
       <section class="companion-prompt">
-        <div class="drawer-heading"><h2><label for="companion-prompt">旁注提示词</label></h2>
+        <div class="drawer-heading"><h2><label for="companion-prompt">${mobile ? '回答提示词' : '旁注提示词'}</label></h2>
           <button class="button" type="button" data-action="companion-prompt-reset">恢复默认</button></div>
-        <p class="help" id="companion-prompt-help">可指定旁注关注的内容、语言和语气。留空会使用默认提示词。</p>
+        <p class="help" id="companion-prompt-help">${mobile ? '可指定回答关注的内容、语言和语气。留空会使用默认提示词。' : '可指定旁注关注的内容、语言和语气。留空会使用默认提示词。'}</p>
         <textarea id="companion-prompt" name="prompt" maxlength="4000" rows="7" aria-describedby="companion-prompt-help">${enc(companionSettings.prompt)}</textarea>
       </section>
       <div class="companion-actions">
@@ -851,10 +967,15 @@ function renderReader() {
     `<img data-block="${i}" src="${enc(block.image)}" alt="${enc(block.alt || '')}">` :
     block.heading ? `<h2 data-block="${i}">${enc(block.text)}</h2>` : `<p class="reading-text" data-block="${i}">${enc(block.text)}</p>`).join('');
   app.innerHTML = `<main class="reader reader-theme" data-touch="${Boolean(mobile)}" data-immersive="${immersive}"><header class="reader-top">
-    ${button('shelf','书架','back')}<strong class="reader-title">${enc(current.title)}</strong>
+    ${mobile ? `<div class="reader-bar">
+      ${button('shelf','书架','back','icon')}<strong class="reader-title">${enc(current.title)}</strong>
+      <button type="button" class="button" data-action="reader-tools" aria-controls="reader-tools" aria-expanded="${readerToolsExpanded}">${readerToolsExpanded ? '收起工具栏' : '展开工具栏'}</button>
+    </div><div id="reader-tools" class="reader-tools" data-expanded="${readerToolsExpanded}" ${readerToolsExpanded ? '' : 'inert'}><div class="reader-tools-inner">` : `
+    ${button('shelf','书架','back')}<strong class="reader-title">${enc(current.title)}</strong>`}
     <div class="actions">${button('contents','目录','list','icon')}${button('appearance','阅读外观','type','icon')}${button('speech','朗读设置','sound','icon')}${companionSettings ? button('companion','阅读伴侣','book','icon') : ''}${button('fullscreen','全屏阅读','fullscreen','icon')}</div>
-    ${mobile ? `<div class="actions reader-narration" aria-label="朗读控制">${button('segment-prev','上一段','left','icon')}${button('play','开始朗读','play','icon')}${button('segment-next','下一段','right','icon')}</div>` : ''}
+    ${mobile ? `<div class="actions reader-narration" aria-label="朗读控制">${button('segment-prev','上一段','left','icon')}${button('play','开始朗读','play','icon')}${button('segment-next','下一段','right','icon')}</div></div></div>` : ''}
     </header>
+    ${mobile ? '<button type="button" class="button reader-tools-restore" data-action="reader-tools-restore" aria-controls="reader-tools">展开工具栏</button>' : ''}
     <article class="reader-copy"><div class="page-viewport"><div class="page-strip"><h1>${enc(chapter.title)}</h1>
     ${current.fixed === 'pdf' ? `<div class="help">${button('pdf-view',original ? '文字版' : 'PDF 原版','book')}</div>` : ''}
     ${desktopPdf ? '<canvas id="pdf-page" aria-label="PDF 原版"></canvas>' : original ? `<iframe title="PDF 原版" src="${pdfSource}#page=${chapterIndex + 1}"></iframe>` :
@@ -867,9 +988,24 @@ function renderReader() {
     <button class="button" data-chapter="${chapterIndex + 1}" ${chapterIndex + 1 === current.chapters.length ? 'disabled' : ''}>下一节 ${icon('right')}</button></footer></article>
     <aside class="drawer" id="reader-drawer" aria-labelledby="drawer-title" hidden></aside>
     ${companionSettings ? `<aside id="reader-companion" class="companion-panel" aria-labelledby="companion-title" hidden>
-      <header class="drawer-heading"><h2 id="companion-title">阅读伴侣</h2>${button('companion','关闭阅读伴侣','close','icon')}</header>
-      <p class="companion-note" role="status"></p>
-      <button type="button" class="button" data-action="companion-retry" hidden>重试</button>
+      <header class="drawer-heading"><h2 id="companion-title">阅读伴侣</h2><div class="actions">
+      ${mobile ? button('companion-size','扩大问答区','fullscreen','icon') : ''}
+      ${button('companion','关闭阅读伴侣','close','icon')}</div></header>
+      ${mobile ? `<form data-companion-question>
+        <div class="companion-messages" role="log" aria-label="问答记录" aria-live="polite"></div>
+        <div class="companion-suggestions">
+          ${(imageOnlyPdf() ? ['这一页讲了什么？','解释图中重点'] : ['这段讲了什么？','解释关键概念','补充相关背景'])
+            .map(question => `<button type="button" class="button" data-action="companion-suggestion" data-companion-suggestion="${enc(question)}">${enc(question)}</button>`).join('')}
+        </div>
+        <div class="companion-compose">
+          <textarea name="question" aria-label="提问" rows="1" maxlength="500" required placeholder="提问或继续追问"></textarea>
+          <button type="submit" class="button primary">发送</button>
+        </div>
+        ${current.fixed === 'pdf' ? `<label class="companion-page"><input type="checkbox" name="includePage"> 随问题发送第 ${chapterIndex + 1} 页图像</label>` : ''}
+        <details class="companion-disclosure"><summary>发送内容</summary>发送问题、当前摘录或已勾选的页图像，以及最近三轮问答文字。</details>
+        <p class="companion-note" role="status"></p>
+      </form>` : `<p class="companion-note" role="status"></p>
+      <button type="button" class="button" data-action="companion-retry" hidden>重试</button>`}
     </aside>` : ''}
     <div class="player" aria-label="朗读控制"><button class="button icon" data-action="segment-prev" title="上一段" aria-label="上一段">${icon('left')}</button>
     ${button('play','开始朗读','play','primary icon')}
@@ -903,6 +1039,11 @@ function paintCompanion() {
   if (!companionSettings) return;
   const { enabled } = companionSettings;
   const panel = document.querySelector('#reader-companion');
+  if (mobile) {
+    document.querySelector('.reader-top [data-action="companion"]').setAttribute('aria-controls', panel.id);
+    setMobileCompanion(companionOpen);
+    return;
+  }
   panel.hidden = !enabled;
   panel.classList.toggle('reading-companion', enabled);
   panel.closest('.reader').classList.toggle('with-companion', enabled);
@@ -996,7 +1137,12 @@ async function openChapter(book, index, block = 0, preserveSpeech = false, offse
   const token = ++navigation;
   const content = await json(`/api/books/${book.id}/chapters/${index}`);
   if (token !== navigation) return false;
-  if (current?.id !== book.id) pdfOriginal = Boolean(book.fixed === 'pdf' && !content.blocks.length);
+  if (current?.id !== book.id) {
+    pdfOriginal = Boolean(book.fixed === 'pdf' && !content.blocks.length);
+    readerToolsExpanded = Boolean(tutorial?.running);
+    companionOpen = false;
+  }
+  if (mobile && book.fixed === 'pdf' && !content.blocks.some(block => block.text?.trim())) pdfOriginal = true;
   current = book;
   chapter = content;
   chapterIndex = index;
@@ -1336,6 +1482,7 @@ app.addEventListener('click', async event => {
       stop();
       flushProgress();
       current = chapter = null;
+      companionOpen = false;
       pageLayoutObserver.disconnect();
       pager = null;
       fullscreenAnchor = null;
@@ -1362,12 +1509,38 @@ app.addEventListener('click', async event => {
       if (action === 'page-forward') tutorial?.observe('pageForward');
     }
     if (['contents','appearance','speech'].includes(action)) {
+      setMobileCompanion(false);
       drawer = drawer === action ? '' : action;
       paintDrawer();
       if (drawer) tutorial?.observe(drawer);
     }
     if (action === 'close-drawer') closeDrawer();
+    if (action === 'reader-tools' || action === 'reader-tools-restore') {
+      if (immersive) toggleImmersive();
+      setReaderTools(action === 'reader-tools-restore' || !readerToolsExpanded);
+    }
+    if (action === 'companion-size') {
+      const expanded = item.closest('.companion-panel').classList.toggle('companion-large');
+      item.title = expanded ? '缩小问答区' : '扩大问答区';
+      item.setAttribute('aria-label', item.title);
+      item.setAttribute('aria-pressed', String(expanded));
+    }
+    if (item.dataset.companionSuggestion) {
+      const question = item.form.elements.question;
+      question.value = item.dataset.companionSuggestion;
+      question.focus();
+    }
     if (action === 'companion') {
+      if (mobile && current) {
+        if (!companionSettings.enabled) {
+          notify('请先回到书架，在「阅读伴侣」中保存配置并开启手动问答。');
+          return;
+        }
+        closeDrawer();
+        setMobileCompanion(!companionOpen);
+        if (!companionOpen) document.querySelector('.reader-top [data-action="companion"]')?.focus({ preventScroll:true });
+        return;
+      }
       if (!companionSettings.ready) {
         notify('请先到书架的「阅读伴侣」设置填写模型和 API 配置。');
         return;
@@ -1416,6 +1589,10 @@ app.addEventListener('click', async event => {
       document.querySelector('[data-action="reset-appearance"]')?.focus({ preventScroll:true });
     }
     if (action === 'pdf-view') {
+      if (mobile && imageOnlyPdf() && pdfOriginal) {
+        notify('这一页没有可提取文字，可用阅读伴侣发送当前页图像。');
+        return;
+      }
       readingLocation = currentLocation();
       pdfOriginal = !pdfOriginal;
       renderReader();
@@ -1596,17 +1773,34 @@ window.addEventListener('bookherevolume', event => {
   if (current && !drawer && !tutorial?.running && appearance.volumePaging) void turnPage(event.detail);
 });
 window.addEventListener('bookhereback', () => { if (immersive) toggleImmersive(); });
+function setReaderTools(expanded) {
+  readerToolsExpanded = expanded;
+  const tools = document.querySelector('#reader-tools');
+  if (!tools) return;
+  tools.dataset.expanded = String(expanded);
+  tools.inert = !expanded;
+  const toggle = document.querySelector('[data-action="reader-tools"]');
+  toggle.textContent = expanded ? '收起工具栏' : '展开工具栏';
+  toggle.setAttribute('aria-expanded', String(expanded));
+  if (!expanded) {
+    closeDrawer();
+    setMobileCompanion(false);
+    toggle.focus({ preventScroll:true });
+  }
+}
+
 function toggleImmersive() {
   const reader = document.querySelector('.reader');
   if (!reader) return;
   closeDrawer();
   immersive = !immersive;
+  if (mobile && immersive) setReaderTools(false);
   reader.dataset.immersive = String(immersive);
 }
 let touchStart;
 app.addEventListener('pointerdown', event => {
   if (!mobile || event.pointerType !== 'touch' || !event.isPrimary || tutorial?.running ||
-      !event.target.closest('.reader') || event.target.closest('.reader-top,.reader-controls,.drawer,.player,button,input,select,a')) return;
+      !event.target.closest('.reader') || event.target.closest('.reader-top,.reader-controls,.drawer,.companion-panel,.player,button,input,select,a')) return;
   touchStart = { id:event.pointerId, x:event.clientX, y:event.clientY, started:performance.now() };
 });
 app.addEventListener('pointercancel', event => {

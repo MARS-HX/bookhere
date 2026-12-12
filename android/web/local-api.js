@@ -90,7 +90,8 @@ function deviceFetch(url, options = {}, native) {
     window.addEventListener('bookhereandroidnetwork',receive);
     signal?.addEventListener('abort', abort, { once:true });
     try {
-      if (native) window.BookHereAndroid.offlineRequest(id, native.model, native.action, options.body || '{}');
+      if (native?.companionAction) window.BookHereAndroid.companionRequest(id, native.companionAction, options.body || '{}');
+      else if (native) window.BookHereAndroid.offlineRequest(id, native.model, native.action, options.body || '{}');
       else window.BookHereAndroid.request(id,url,options.method || 'GET',JSON.stringify(options.headers || {}),options.body || '');
     } catch (error) { settle(() => reject(error)); }
   });
@@ -288,6 +289,12 @@ export async function mobileApi(url, options = {}) {
     if (api !== 'api') throw failure('无效的本地操作。',404);
     options.signal?.throwIfAborted();
     const input = typeof options.body === 'string' ? JSON.parse(options.body) : options.body;
+    if (route === 'reading-companion') {
+      const companionAction = !id && ['GET','PUT'].includes(method) ? method
+        : method === 'POST' && (!id || id === 'test') ? (id || 'ask') : '';
+      if (!companionAction || action) throw failure('未知阅读伴侣操作。',404);
+      return await deviceFetch('', options, { companionAction });
+    }
     if (route === 'tts') {
       if (id === 'models') {
         if (!action && method === 'GET') return response(offlineModels());

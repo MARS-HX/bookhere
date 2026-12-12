@@ -87,6 +87,7 @@ public final class MainActivity extends Activity {
     private final ExecutorService cloud = Executors.newFixedThreadPool(2);
     private final ExecutorService offlineJobs = Executors.newSingleThreadExecutor();
     private OfflineSpeech offline;
+    private ReadingCompanion companion;
     private String modelImportId;
     private String modelImportKind;
 
@@ -116,6 +117,7 @@ public final class MainActivity extends Activity {
         getWindow().setNavigationBarColor(Color.rgb(41,66,51));
         root = new FrameLayout(this);
         offline = new OfflineSpeech(this);
+        companion = new ReadingCompanion(this);
         view = new ReaderWebView();
         root.addView(view, new FrameLayout.LayoutParams(-1,-1));
         setContentView(root);
@@ -511,6 +513,29 @@ public final class MainActivity extends Activity {
     }
 
     private final class AndroidSpeech {
+        @JavascriptInterface public void companionRequest(String id, String action, String body) {
+            if (body.length() > 1020000) {
+                offlineReply(id, 400, "{\"error\":\"请求内容过长。\"}");
+                return;
+            }
+            cloud.execute(() -> {
+                try {
+                    JSONObject input = new JSONObject(body);
+                    JSONObject result;
+                    switch (action) {
+                        case "GET": case "PUT": result = companion.settings(action, input); break;
+                        case "ask": case "test": result = companion.ask(input, "test".equals(action)); break;
+                        default: throw new ReadingCompanion.Failure(404, "未知操作。");
+                    }
+                    offlineReply(id, 200, result.toString());
+                } catch (ReadingCompanion.Failure error) {
+                    offlineReply(id, error.status, "{\"error\":" + JSONObject.quote(error.getMessage()) + "}");
+                } catch (Exception error) {
+                    offlineReply(id, 500, "{\"error\":\"阅读伴侣请求失败。\"}");
+                }
+            });
+        }
+
         @JavascriptInterface public String appVersion() { return installedVersion(); }
 
         @JavascriptInterface public void checkUpdate() { runOnUiThread(() -> MainActivity.this.checkUpdate("")); }
@@ -808,7 +833,7 @@ public final class MainActivity extends Activity {
     @Override public void onBackPressed() {
         if (readerFullscreen) updateReaderFullscreen(false);
         else if (fullscreen != null) exitFullscreen();
-        else view.evaluateJavascript("(() => {const tour=document.querySelector('.tutorial-card:not([hidden]) [data-tutorial=skip]'); if(tour){tour.click();return true;} const modal=document.querySelector('dialog[open]'); if(modal){if(!modal.dataset.busy)modal.close();return true;} if(document.querySelector('.reader[data-immersive=true]')){window.dispatchEvent(new Event('bookhereback'));return true;} const back=document.querySelector('.reader-top [data-action=shelf]'); if(!back)return false; back.click(); return true})()",
+        else view.evaluateJavascript("(() => {const tour=document.querySelector('.tutorial-card:not([hidden]) [data-tutorial=skip]'); if(tour){tour.click();return true;} const modal=document.querySelector('dialog[open]'); if(modal){if(!modal.dataset.busy)modal.close();return true;} const companion=document.querySelector('#reader-companion:not([hidden]) header [data-action=companion]'); if(companion){companion.click();return true;} if(document.querySelector('.reader[data-immersive=true]')){window.dispatchEvent(new Event('bookhereback'));return true;} const back=document.querySelector('.reader-top [data-action=shelf]'); if(!back)return false; back.click(); return true})()",
             result -> { if (!"true".equals(result)) finish(); });
     }
 
