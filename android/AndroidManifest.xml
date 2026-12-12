@@ -1,5 +1,5 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
-    package="local.bookhere.mobile" android:versionCode="34" android:versionName="0.11.10">
+    package="local.bookhere.mobile" android:versionCode="37" android:versionName="0.11.13-test">
     <uses-sdk android:minSdkVersion="26" android:targetSdkVersion="34" />
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
@@ -11,6 +11,8 @@
         android:theme="@android:style/Theme.Material.Light.NoActionBar"
         android:allowBackup="false" android:debuggable="true"
         android:networkSecurityConfig="@xml/network">
+        <provider android:name="local.bookhere.mobile.UpdateProvider" android:authorities="local.bookhere.mobile.updates"
+            android:exported="false" android:grantUriPermissions="true" />
         <service android:name=".NarrationService" android:exported="false"
             android:foregroundServiceType="mediaPlayback" android:stopWithTask="true" />
         <activity android:name=".MainActivity" android:exported="true" android:configChanges="orientation|screenSize|keyboardHidden">

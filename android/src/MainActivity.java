@@ -50,6 +50,9 @@ public final class MainActivity extends Activity {
     private static final int PICK_MODEL = 21;
     private static final int PICK_UPDATE = 22;
     private static final int ALLOW_UPDATE = 23;
+    private static final int INSTALL_DOWNLOADED_UPDATE = 24;
+    private boolean downloadingUpdate;
+    private boolean downloadedUpdatePending;
     private static final String RELEASES = "https://github.com/MARS-HX/bookhere/releases";
     private boolean checkingUpdate;
     private ReaderWebView view;
@@ -242,7 +245,15 @@ public final class MainActivity extends Activity {
     @Override protected void onActivityResult(int code, int result, Intent data) {
         super.onActivityResult(code, result, data);
         if (code == ALLOW_UPDATE) {
-            if (getPackageManager().canRequestPackageInstalls()) pickUpdate();
+            if (getPackageManager().canRequestPackageInstalls()) {
+                if (downloadedUpdatePending) installDownloadedUpdate();
+                else pickUpdate();
+            }
+            downloadedUpdatePending = false;
+            return;
+        }
+        if (code == INSTALL_DOWNLOADED_UPDATE) {
+            new java.io.File(getCacheDir(), UpdateDownload.FILE).delete();
             return;
         }
         if (code == PICK_UPDATE) {
@@ -431,10 +442,11 @@ public final class MainActivity extends Activity {
     }
 
     private void checkUpdate(String token) {
-        if (checkingUpdate) return;
+        if (checkingUpdate || downloadingUpdate) return;
         checkingUpdate = true;
         new Thread(() -> {
             String newest = "";
+            UpdateDownload direct = null;
             long highest = updateVersion(installedVersion()).orElse(0L);
             boolean privateRepo = false;
             String message;
@@ -473,12 +485,16 @@ public final class MainActivity extends Activity {
                                     && "uploaded".equals(asset.optString("state"))) {
                                 highest = version;
                                 newest = tag;
+                                try { direct = UpdateDownload.fromAsset(asset, tag, apkName); }
+                                catch (java.io.IOException ignored) { direct = null; }
                                 break;
                             }
                         }
                     }
                 }
-                message = newest.isEmpty() ? "当前已是可安装的最新版本。" : "发现新版本 " + newest + "。下载 APK 后，回到此书点击「安装更新 APK」。";
+                message = newest.isEmpty() ? "当前已是可安装的最新版本。"
+                    : direct != null ? "发现新版本 " + newest + "。可在应用内下载，下载校验通过后由 Android 确认安装。"
+                    : "发现新版本 " + newest + "。请通过发行页下载 APK，再选择「安装更新 APK」。";
             } catch (Exception error) {
                 message = privateRepo ? "GitHub 私有仓库需要授权。可在浏览器登录后查看发行版，或使用有仓库读取权限的令牌在应用内检查。"
                         : "暂时无法连接 GitHub，请稍后重试，或在浏览器查看发行版。";
@@ -486,6 +502,7 @@ public final class MainActivity extends Activity {
                 if (request != null) request.disconnect();
             }
             final String result = message;
+            final UpdateDownload candidate = direct;
             final String page = newest.isEmpty() ? RELEASES : RELEASES + "/tag/" + newest;
             final boolean needsAccess = privateRepo;
             runOnUiThread(() -> {
@@ -495,6 +512,11 @@ public final class MainActivity extends Activity {
                         .setTitle("检查更新").setMessage(result).setNegativeButton("关闭", null)
                         .setPositiveButton("查看发行版", (ignored, which) ->
                                 launchUpdateIntent(new Intent(Intent.ACTION_VIEW, Uri.parse(page))));
+                if (candidate != null) {
+                    dialog.setPositiveButton("下载并安装", (ignored, which) -> downloadUpdate(candidate));
+                    dialog.setNeutralButton("查看发行版", (ignored, which) ->
+                            launchUpdateIntent(new Intent(Intent.ACTION_VIEW, Uri.parse(page))));
+                }
                 if (needsAccess) dialog.setNeutralButton("输入令牌", (ignored, which) -> {
                     android.widget.EditText input = new android.widget.EditText(this);
                     input.setSingleLine(true);
@@ -510,6 +532,78 @@ public final class MainActivity extends Activity {
                 dialog.show();
             });
         }, "BookHere-update-check").start();
+    }
+
+    private void downloadUpdate(UpdateDownload candidate) {
+        if (downloadingUpdate) return;
+        downloadingUpdate = true;
+        java.util.concurrent.atomic.AtomicBoolean cancelled = new java.util.concurrent.atomic.AtomicBoolean();
+        android.app.ProgressDialog progress = new android.app.ProgressDialog(this);
+        progress.setTitle("正在下载更新");
+        progress.setProgressStyle(android.app.ProgressDialog.STYLE_HORIZONTAL);
+        progress.setMax(100);
+        progress.setCancelable(false);
+        progress.setButton(android.content.DialogInterface.BUTTON_NEGATIVE, "取消",
+                (dialog, button) -> cancelled.set(true));
+        progress.show();
+        new Thread(() -> {
+            String message = null;
+            try {
+                candidate.download(getApplicationContext(), cancelled::get, value -> runOnUiThread(() -> {
+                    if (!isDestroyed()) progress.setProgress(value);
+                }));
+            } catch (Exception error) {
+                message = error instanceof java.io.IOException && error.getMessage() != null
+                    && error.getMessage().matches("[\\p{IsHan}A-Za-z0-9（）。 SHA-]+")
+                    ? error.getMessage() : "无法下载或验证更新，请检查网络后重试。";
+            }
+            final String failure = message;
+            runOnUiThread(() -> {
+                downloadingUpdate = false;
+                if (isDestroyed() || isFinishing()) return;
+                progress.dismiss();
+                if (cancelled.get()) return;
+                if (failure == null) requestUpdateInstallation(true);
+                else new android.app.AlertDialog.Builder(this).setMessage(failure)
+                        .setPositiveButton("关闭", null).show();
+            });
+        }, "BookHere-update-download").start();
+    }
+
+    private void installDownloadedUpdate() {
+        Uri apk = UpdateProvider.uri(getPackageName());
+        Intent install = new Intent(Intent.ACTION_INSTALL_PACKAGE).setData(apk)
+                .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                .putExtra(Intent.EXTRA_RETURN_RESULT, true);
+        try {
+            startActivityForResult(install, INSTALL_DOWNLOADED_UPDATE);
+        } catch (ActivityNotFoundException | SecurityException error) {
+            new android.app.AlertDialog.Builder(this).setMessage("无法打开 Android 安装界面。")
+                    .setPositiveButton("关闭", null).show();
+        }
+    }
+
+    private void requestUpdateInstallation(boolean downloaded) {
+        if (getPackageManager().canRequestPackageInstalls()) {
+            if (downloaded) installDownloadedUpdate();
+            else pickUpdate();
+            return;
+        }
+        new android.app.AlertDialog.Builder(this)
+                .setMessage("请先在系统设置允许「此书」安装 APK。")
+                .setNegativeButton("取消", null)
+                .setPositiveButton("打开设置", (dialog, which) -> {
+                    try {
+                        downloadedUpdatePending = downloaded;
+                        startActivityForResult(new Intent(android.provider.Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
+                                Uri.parse("package:" + getPackageName())), ALLOW_UPDATE);
+                    } catch (ActivityNotFoundException error) {
+                        downloadedUpdatePending = false;
+                        new android.app.AlertDialog.Builder(this)
+                                .setMessage("请在系统设置中为「此书」开启安装应用权限。")
+                                .setPositiveButton("关闭", null).show();
+                    }
+                }).show();
     }
 
     private final class AndroidSpeech {
@@ -541,25 +635,7 @@ public final class MainActivity extends Activity {
         @JavascriptInterface public void checkUpdate() { runOnUiThread(() -> MainActivity.this.checkUpdate("")); }
 
         @JavascriptInterface public void installUpdate() {
-            runOnUiThread(() -> {
-                if (getPackageManager().canRequestPackageInstalls()) {
-                    pickUpdate();
-                } else {
-                    new android.app.AlertDialog.Builder(MainActivity.this)
-                            .setMessage("请先在系统设置允许「此书」安装 APK。")
-                            .setNegativeButton("取消", null)
-                            .setPositiveButton("打开设置", (dialog, which) -> {
-                                try {
-                                    startActivityForResult(new Intent(android.provider.Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
-                                            Uri.parse("package:" + getPackageName())), ALLOW_UPDATE);
-                                } catch (ActivityNotFoundException error) {
-                                    new android.app.AlertDialog.Builder(MainActivity.this)
-                                            .setMessage("请在系统设置中为「此书」开启安装应用权限。")
-                                            .setPositiveButton("关闭", null).show();
-                                }
-                            }).show();
-                }
-            });
+            runOnUiThread(() -> requestUpdateInstallation(false));
         }
 
         @JavascriptInterface public String offlineModels() {

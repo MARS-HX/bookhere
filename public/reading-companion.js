@@ -5,7 +5,12 @@ export function createReadingCompanion(request, context) {
   let pending;
 
   function display(panel, text, retry = false) {
-    panel.querySelector('[role="status"]').textContent = text;
+    const status = panel.querySelector('[role="status"]');
+    if (panel.classList.contains('auto-notes')) {
+      status.replaceChildren();
+      renderCompanionAnswer(status, text);
+      status.scrollTop = 0;
+    } else status.textContent = text;
     panel.querySelector('[data-action="companion-retry"]').hidden = !retry;
   }
 
@@ -18,6 +23,7 @@ export function createReadingCompanion(request, context) {
     display(panel, '正在解读当前段落…');
     try {
       const { note } = await request(passage, controller.signal);
+      if (controller.signal.aborted) return;
       if (cache.size >= 48) cache.delete(cache.keys().next().value);
       cache.set(key, note);
       if (target?.key === key) display(target.panel, note || '这段暂时没有需要补充的背景。');
@@ -40,6 +46,8 @@ export function createReadingCompanion(request, context) {
     clearTimeout(timer);
     target = key ? { key, panel, passage } : null;
     if (!panel) {
+      if (document.querySelector(".has-auto-notes")) return;
+      cache.clear();
       pending?.abort();
       return;
     }

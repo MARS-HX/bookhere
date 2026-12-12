@@ -370,3 +370,38 @@
 @media(min-width:760px){
   .reader[data-touch=true] .companion-panel [data-action=companion-size]{display:none}
 }
+
+.auto-consent{font-size:14px;padding:8px 0;color:var(--accent);overflow:auto;flex-shrink:0;max-height:35dvh}
+.auto-consent summary{cursor:pointer;font-weight:600}
+.auto-consent p{margin:6px 0}
+
+.auto-notes:not([hidden]){
+  position:fixed;bottom:env(safe-area-inset-bottom,0px);left:50%;translate:-50% 0;
+  z-index:3;color:inherit;display:flex;flex-direction:column;align-items:center;
+}
+.auto-notes button{background:transparent;border:0;color:var(--accent);font-size:13px;padding:8px}
+.auto-notes .note-handle{display:grid;place-items:center;width:46px;height:36px;padding:0;align-content:end}
+.note-handle svg{box-sizing:content-box;background:var(--panel);border:1px solid var(--border);border-radius:14px 14px 0 0;padding:3px 10px}
+.auto-notes:not(.reading-companion) :is(header,[role=status]){display:none}
+.auto-notes.reading-companion{
+  width:min(94vw,480px);bottom:calc(10px + env(safe-area-inset-bottom,0px));align-items:stretch;
+  background:var(--panel);border:1px solid var(--border);border-radius:16px;box-shadow:0 5px 22px #14221d26;
+  padding:6px 14px 12px;animation:note-rise .18s ease-out;
+}
+.auto-notes.reading-companion.note-top{bottom:auto;top:12px}
+[data-immersive=false] .auto-notes.note-top{top:116px}
+.reading-companion .note-handle{align-content:center;position:absolute;top:5px;right:6px}
+.reading-companion .note-handle svg{transform:rotate(180deg);border:0;background:transparent}
+.auto-notes header{display:flex;align-items:center;flex-wrap:wrap;margin-right:38px;font-size:13px;color:var(--accent)}
+.auto-notes strong{margin-right:auto}
+.auto-notes [role=status]{overflow:auto;overscroll-behavior:contain;overflow-wrap:anywhere;max-height:26dvh;font-size:15px;line-height:1.65}
+.auto-notes p{margin:0 0 .35em}
+.auto-notes pre{white-space:pre-wrap}
+@keyframes note-rise{from{opacity:0;transform:translateY(10px)}}
+@media(prefers-reduced-motion:reduce){.auto-notes.reading-companion{animation:none}}
+@media(min-width:760px){
+  .auto-notes.reading-companion{left:auto;right:12px;translate:none;width:clamp(300px,34vw,390px)}
+  .auto-notes [role=status]{max-height:48dvh}
+}
+.auto-notes:not(.reading-companion) .note-handle svg{height:9px;padding:1px 9px;border-bottom:0}
+.reader[data-immersive=false] .auto-notes:not(.reading-companion){left:66%}

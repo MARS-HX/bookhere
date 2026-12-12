@@ -76,6 +76,7 @@ if ($Standalone) {
     $manifest.manifest.application.SetAttribute('label', $ns, '此书（独立测试版）') | Out-Null
     $manifest.manifest.application.activity.SetAttribute('name', $ns, 'local.bookhere.mobile.MainActivity') | Out-Null
     $manifest.manifest.application.service.SetAttribute('name', $ns, 'local.bookhere.mobile.NarrationService') | Out-Null
+    $manifest.manifest.application.provider.SetAttribute('authorities', $ns, 'local.bookhere.mobile.standalone.updates') | Out-Null
     $manifestPath = Join-Path $build 'AndroidManifest.xml'
     $manifest.Save($manifestPath)
     $apkName = 'BookHere-Android-Standalone-Test.apk'

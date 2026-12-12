@@ -67,6 +67,24 @@ let navigation = 0, run, audioContext, toastTimer, scrollTimer, position, savePe
 let pdfOriginal = false;
 let readerToolsExpanded = false;
 let companionOpen = false;
+let autoNotes = false;
+let notesExpanded = false;
+
+function showAutoNotes(enabled, expanded = false) {
+  const dock = document.querySelector('.auto-notes');
+  if (!dock) return;
+  autoNotes = enabled;
+  dock.hidden = !enabled;
+  notesExpanded = enabled && expanded;
+  dock.classList.toggle('reading-companion', notesExpanded);
+  dock.closest('.reader').classList.toggle('notes-expanded', notesExpanded);
+  const toggle = dock.querySelector('[data-action="notes-toggle"]');
+  toggle.setAttribute('aria-expanded', String(notesExpanded));
+  toggle.setAttribute('aria-label', notesExpanded ? '收起旁注' : '展开旁注');
+  dock.classList.remove('note-top');
+  dock.closest('.reader').classList.toggle('has-auto-notes', enabled);
+  updateCompanion();
+}
 const companionChats = new Map();
 
 function mobileChat() {
@@ -104,6 +122,7 @@ function setMobileCompanion(open) {
   companionOpen = open && readerToolsExpanded && !immersive;
   const panel = document.querySelector('#reader-companion');
   if (!panel) return;
+  if (companionOpen && autoNotes) showAutoNotes(false);
   panel.hidden = !companionOpen;
   panel.closest('.reader').classList.toggle('mobile-companion-open', companionOpen);
   document.querySelector('.reader-top [data-action="companion"]')
@@ -133,13 +152,20 @@ const companionEndpoint = '/api/reading-companion';
 let companionSettings = mobile || location.protocol === 'bookhere:' ?
   await json(companionEndpoint).catch(() => null) : null;
 const updateCompanion = createReadingCompanion(
-  (passage, signal) => json(companionEndpoint, { ...write('POST', passage), signal }),
+  async (passage, signal) => {
+    if (!mobile) return json(companionEndpoint, { ...write('POST', passage), signal });
+    const question = interfaceLanguage() === 'en' ? 'Comment on this passage in English unless instructed otherwise.' : '请按旁注要求评论这段摘录。';
+    const result = await json(companionEndpoint, { ...write('POST', { autoNote:true, question, excerpt:passage.excerpt }), signal });
+    return { note:result.answer };
+  },
   () => {
     if (!current || !chapter || tutorial?.running) return null;
+    if (mobile && (!notesExpanded || !companionSettings?.enabled || imageOnlyPdf())) return null;
     const { block, offset } = currentLocation();
     const excerpt = chapter.blocks.slice(block, block + 4).map((item, index) =>
       (item.text || '').slice(index ? 0 : offset, (index ? 0 : offset) + 1200)
     ).filter(Boolean).join('\n').slice(0, 1200).trim();
+    if (mobile) return excerpt && { excerpt, book:current.id, chapterIndex };
     return excerpt && { title:current.title, chapter:chapter.title, excerpt, model:companionSettings.model,
       provider:companionSettings.provider, endpoint:companionSettings.endpoint, prompt:companionSettings.prompt };
   }
@@ -678,6 +704,7 @@ app.addEventListener('submit', async event => {
       if (form.isConnected) {
         form.elements.apiKey.value = '';
         form.elements.prompt.value = companionSettings.prompt;
+        if (mobile) form.elements.notePrompt.value = companionSettings.notePrompt;
         form.elements.clearKey.checked = false;
         form.elements.clearKey.closest('label').hidden = !companionSettings.hasKey;
         form.elements.apiKey.placeholder = companionSettings.hasKey ? '已保存，留空保留' : '输入所选服务的 API 密钥';
@@ -819,7 +846,7 @@ function companionFields() {
   const { provider, model, endpoint, hasKey, enabled, ready, providers } = companionSettings;
   return `<section class="settings-card companion-overview">
     <div><h2>${mobile ? '手动问答' : '自动旁注'} <output>${enabled ? '已开启' : '已关闭'}</output></h2>
-    <p class="help">${mobile ? '只有开启并主动提交问题时，才会把问题和当前阅读位置附近的短摘录发送给所选服务。测试配置使用合成摘录。' : '开启后，BookHere 会把当前阅读位置附近的短摘录发送给所选模型。'}</p></div>
+    <p class="help">${mobile ? '默认手动提问。在书内可另行同意开启本次阅读的自动旁注。测试配置使用合成摘录。' : '开启后，BookHere 会把当前阅读位置附近的短摘录发送给所选模型。'}</p></div>
     <button class="button primary" type="button" data-action="companion" aria-label="${enabled ? (mobile ? '关闭阅读伴侣' : '关闭自动旁注') : (mobile ? '开启阅读伴侣' : '开启自动旁注')}" aria-pressed="${enabled}">${enabled ? '关闭' : '开启'}</button>
     </section>
     <div class="companion-layout">
@@ -842,6 +869,12 @@ function companionFields() {
         <p class="help" id="companion-prompt-help">${mobile ? '可指定回答关注的内容、语言和语气。留空会使用默认提示词。' : '可指定旁注关注的内容、语言和语气。留空会使用默认提示词。'}</p>
         <textarea id="companion-prompt" name="prompt" maxlength="4000" rows="7" aria-describedby="companion-prompt-help">${enc(companionSettings.prompt)}</textarea>
       </section>
+      ${mobile ? `<section class="companion-prompt">
+        <div class="drawer-heading"><h2><label for="note-prompt">自动评论提示词</label></h2>
+          <button class="button" type="button" data-action="note-reset">恢复默认</button></div>
+        <p class="help">仅用于自动旁注，可指定评论角度、语气和长度。留空使用默认提示词。</p>
+        <textarea id="note-prompt" name="notePrompt" maxlength="4000" rows="5" placeholder="${enc(companionSettings.defaultNotePrompt || '')}">${enc(companionSettings.notePrompt || '')}</textarea>
+      </section>` : ''}
       <div class="companion-actions">
         <button class="button primary" type="submit">保存设置</button>
         <button class="button" type="button" data-action="companion-test" ${ready ? '' : 'disabled'}>测试已保存的配置</button>
@@ -991,12 +1024,27 @@ function renderReader() {
     <footer class="reader-controls chapter-controls"><button class="button" data-chapter="${chapterIndex - 1}" ${chapterIndex === 0 ? 'disabled' : ''}>${icon('left')} 上一节</button>
     <span>${chapterIndex + 1} / ${current.chapters.length}</span>
     <button class="button" data-chapter="${chapterIndex + 1}" ${chapterIndex + 1 === current.chapters.length ? 'disabled' : ''}>下一节 ${icon('right')}</button></footer></article>
+    ${mobile && companionSettings?.enabled ? `<aside class="auto-notes ${notesExpanded ? 'reading-companion' : ''}" ${autoNotes ? '' : 'hidden'}>
+      <button class="note-handle" data-action="notes-toggle" aria-controls="note-body" aria-label="${notesExpanded ? '收起旁注' : '展开旁注'}" aria-expanded="${notesExpanded}">
+        <svg width="18" height="12" viewBox="0 0 18 12" aria-hidden="true"><path d="M2 10L9 3L16 10" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
+      </button>
+      <header><strong>自动旁注</strong>
+        <button data-action="notes-move" aria-label="上下移动旁注">↕</button>
+        <button data-action="companion-retry" hidden>重试</button>
+        <button data-action="companion">手动问答</button>
+        <button data-action="notes-stop">停止</button>
+      </header>
+      <div id="note-body" role="status"></div>
+    </aside>` : ''}
     <aside class="drawer" id="reader-drawer" aria-labelledby="drawer-title" hidden></aside>
     ${companionSettings ? `<aside id="reader-companion" class="companion-panel" aria-labelledby="companion-title" hidden>
       <header class="drawer-heading"><h2 id="companion-title">阅读伴侣</h2><div class="actions">
       ${mobile ? button('companion-size','扩大问答区','fullscreen','icon') : ''}
       ${mobile ? button('reader-tools','收起面板和工具栏','close','icon') : button('companion','关闭阅读伴侣','close','icon')}</div></header>
-      ${mobile ? `<form data-companion-question>
+      ${mobile ? `<details class="auto-consent"><summary>自动旁注</summary>
+        <p class="help">仅展开旁注并停留后，自动向所选服务发送当前位置起最多 1200 字，可能产生费用。不发送图片，退出书籍即停止。</p>
+        <button class="button primary" data-action="notes-start">同意并开启旁注</button>
+      </details><form data-companion-question>
         <div class="companion-messages" role="log" aria-label="问答记录" aria-live="polite"></div>
         <div class="companion-suggestions">
           ${(imageOnlyPdf() ? ['这一页讲了什么？','解释图中重点'] : ['这段讲了什么？','解释关键概念','补充相关背景'])
@@ -1028,12 +1076,15 @@ function renderReader() {
   }
   applyAppearance();
   const reader = document.querySelector('.reader');
+  reader.classList.toggle('has-auto-notes', autoNotes);
+  reader.classList.toggle('notes-expanded', notesExpanded);
   paintCompanion();
   pager = original || ['CBZ','CBR'].includes(current.format) ? null :
     createPager(reader, chapterIndex > 0, chapterIndex + 1 < current.chapters.length);
   pager?.reflow(appearance.mode, readingLocation);
   pageLayoutObserver.disconnect();
   if (pager) pageLayoutObserver.observe(reader.querySelector('.page-viewport'));
+  if (autoNotes) updateCompanion();
   syncFullscreen();
   paintDrawer();
   paintPlayer();
@@ -1143,6 +1194,7 @@ async function openChapter(book, index, block = 0, preserveSpeech = false, offse
   const content = await json(`/api/books/${book.id}/chapters/${index}`);
   if (token !== navigation) return false;
   if (current?.id !== book.id) {
+    autoNotes = notesExpanded = false;
     pdfOriginal = Boolean(book.fixed === 'pdf' && !content.blocks.length);
     readerToolsExpanded = Boolean(tutorial?.running);
     companionOpen = false;
@@ -1486,6 +1538,7 @@ app.addEventListener('click', async event => {
       ++navigation;
       stop();
       flushProgress();
+      autoNotes = notesExpanded = false;
       current = chapter = null;
       companionOpen = false;
       pageLayoutObserver.disconnect();
@@ -1524,6 +1577,14 @@ app.addEventListener('click', async event => {
       if (readerToolsExpanded) toggleImmersive();
       else setReaderTools(true);
     }
+    if (action === 'notes-start' && companionOpen && companionSettings?.enabled) {
+      toggleImmersive();
+      showAutoNotes(true);
+      return;
+    }
+    if (action === 'notes-toggle' && autoNotes) return showAutoNotes(true, !notesExpanded);
+    if (action === 'notes-move') item.closest('.auto-notes').classList.toggle('note-top');
+    if (action === 'notes-stop') return showAutoNotes(false);
     if (action === 'companion-size') {
       const expanded = item.closest('.companion-panel').classList.toggle('companion-large');
       item.title = expanded ? '缩小问答区' : '扩大问答区';
@@ -1542,6 +1603,7 @@ app.addEventListener('click', async event => {
           return;
         }
         closeDrawer();
+        if (autoNotes && immersive) toggleImmersive();
         setMobileCompanion(!companionOpen);
         if (!companionOpen) document.querySelector('.reader-top [data-action="companion"]')?.focus({ preventScroll:true });
         return;
@@ -1560,6 +1622,10 @@ app.addEventListener('click', async event => {
       } finally {
         item.disabled = false;
       }
+    }
+    if (action === 'note-reset') {
+      item.form.elements.notePrompt.value = companionSettings.defaultNotePrompt;
+      item.form.elements.notePrompt.focus();
     }
     if (action === 'companion-prompt-reset') {
       const prompt = item.form.elements.prompt;
@@ -1811,7 +1877,7 @@ function toggleImmersive() {
 let touchStart;
 app.addEventListener('pointerdown', event => {
   if (!mobile || event.pointerType !== 'touch' || !event.isPrimary || tutorial?.running ||
-      !event.target.closest('.reader') || event.target.closest('.reader-top,.reader-controls,.drawer,.companion-panel,.player,button,input,select,a')) return;
+      !event.target.closest('.reader') || event.target.closest('.reader-top,.reader-controls,.drawer,.companion-panel,.auto-notes,.player,button,input,select,a')) return;
   touchStart = { id:event.pointerId, x:event.clientX, y:event.clientY, started:performance.now() };
 });
 app.addEventListener('pointercancel', event => {

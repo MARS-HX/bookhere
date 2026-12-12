@@ -135,6 +135,21 @@ const english = new Map(`
 重试|Retry
 文字版|Text view
 PDF 原版|Original PDF
+展开|Expand
+收起|Collapse
+自动评论提示词|Automatic commentary prompt
+仅用于自动旁注，可指定评论角度、语气和长度。留空使用默认提示词。|Only for automatic notes. Set the focus, tone and length. Leave blank for the default.
+展开旁注|Expand notes
+收起旁注|Collapse notes
+上下移动旁注|Move notes up or down
+自动旁注|Auto notes
+停止|Stop
+同意并开启旁注|Agree and start notes
+默认手动提问。在书内可另行同意开启本次阅读的自动旁注。测试配置使用合成摘录。|Manual by default. Opt in to automatic notes inside a book for one session. Tests use a sample excerpt.
+仅展开旁注并停留后，自动向所选服务发送当前位置起最多 1200 字，可能产生费用。不发送图片，退出书籍即停止。|Only while expanded, after a pause, up to 1,200 characters from your position go to your provider. Charges may apply. No images. Stops when you leave the book.
+正在解读当前段落…|Reading this passage…
+停留片刻即可查看当前段落的解读。|Pause here for a note.
+当前阅读位置没有可解读的文字。|No readable text at this position.
 手动问答|Manual Q&A
 已开启|On
 已关闭|Off
