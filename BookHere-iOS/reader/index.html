@@ -1,0 +1,35 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="theme-color" content="#f7f6f0">
+<title>此书 · 阅读器</title>
+<link rel="stylesheet" href="/style.css">
+<script type="module">
+const status = document.getElementById('startup-status');
+window.reportBookHereStartup = stage => {
+    window.webkit?.messageHandlers?.bookHereStartup?.postMessage(stage);
+    if (stage === 'ready') status.remove();
+};
+try {
+    await import('/app.js');
+} catch (error) {
+    status.hidden = false;
+    status.textContent = '书架加载失败（' + (error?.name || 'Error') + '）。';
+    window.reportBookHereStartup('script-error');
+}
+</script>
+</head>
+<body>
+<p hidden id="startup-status" role="status"></p>
+<div id="app"></div>
+<dialog id="book-manager" aria-labelledby="book-manager-title"></dialog>
+<dialog id="page-jump" aria-labelledby="page-jump-title"></dialog>
+<dialog id="reading-reference" aria-labelledby="reading-reference-title"></dialog>
+<dialog id="audio-cache" aria-labelledby="audio-cache-title"></dialog>
+<input id="file" type="file" hidden multiple accept=".epub,.txt,.pdf,.docx,.html,.htm,.md,.cbz,.mobi,.azw,.azw3,.fb2,.rtf,.odt,.fbz,.prc,.kepub,.lit,.pdb,.lrf,.cbr,.chm">
+<div id="toast" role="status" hidden></div>
+</body>
+</html>
+
