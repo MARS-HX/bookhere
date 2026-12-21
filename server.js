@@ -1,3 +1,4 @@
+import { restoreFormatting } from './public/book-format.js';
 import { providerVoices } from './lib/tts-voices.js';
 import { checkMimoConnection } from './lib/tts-chinese.js';
 import { loadTtsConfig } from './lib/tts-config.js';
@@ -141,7 +142,7 @@ app.post('/api/books', upload.single('book'), async (req, res) => {
         if (!parsed.chapters.some(chapter => chapter.blocks.length) && !parsed.fixed) {
           throw Object.assign(Error('文件中没有可读内容。'), { status: 422 });
         }
-        const book = { ...parsed, id, filename, title: parsed.title || path.basename(filename, ext), author: parsed.author || '未知作者',
+        const book = { ...parsed, richText:true, id, filename, title: parsed.title || path.basename(filename, ext), author: parsed.author || '未知作者',
           format: ext.slice(1).toUpperCase(), addedAt: new Date().toISOString() };
         await writeFile(path.join(staging, 'book.json'), JSON.stringify(book));
         await rename(staging, bookDir(id));
@@ -194,6 +195,12 @@ app.get('/api/books/:id/chapters/:chapter', async (req, res) => {
   const book = await loadBook(req.params.id);
   const chapter = book.chapters[Number(req.params.chapter)];
   if (!chapter) throw missing('找不到章节。');
+  await restoreFormatting(book, Number(req.params.chapter), async () => {
+    const ext=path.extname(book.filename);
+    if (!/^\.(epub|kepub|html?)$/i.test(ext)) return null;
+    const bytes=await readFile(path.join(bookDir(book.id),'original'+ext));
+    return parseBook(bytes,book.filename,bookDir(book.id),async ()=>'image');
+  });
   res.json({ ...chapter, segments: narrationSegments(chapter) });
 });
 app.get('/api/books/:id/assets/:asset', (req, res) => {

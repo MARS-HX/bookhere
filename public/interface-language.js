@@ -2,6 +2,20 @@ const english = new Map(`
 此书|BookHere
 阅读|Read
 主导航|Main navigation
+书签与标注|Bookmarks and highlights
+书签|Bookmark
+标注|Highlight
+添加当前位置书签|Bookmark this location
+高亮与标注|Highlight and annotate
+我的笔记|My notes
+选中正文即可高亮或写下想法。|Select text to highlight it or add a note.
+书内注释|Footnote
+查看注释|View footnote
+金黄|Gold
+青绿|Green
+天蓝|Blue
+粉红|Pink
+可留空|Optional
 我的书架|My library
 书架|Library
 最近阅读|Recently read
@@ -194,7 +208,7 @@ API 密钥|API key
 重试下载|Retry download
 `.trim().split('\n').map(line => line.split('|')));
 
-const protectedContent = '.page-strip [data-block],.page-strip h1,.reader-title,.hero-title,.hero p,.cover-inner,.bookcard .book-title,.bookcard strong,.bookcard .book-author,.bookcard .book-chapter,.companion-messages,[data-chapter]:not(.chapter-controls [data-chapter])';
+const protectedContent = '.mark-value,.page-strip [data-block],.page-strip h1,.reader-title,.hero-title,.hero p,.cover-inner,.bookcard .book-title,.bookcard strong,.bookcard .book-author,.bookcard .book-chapter,.companion-messages,[data-chapter]:not(.chapter-controls [data-chapter])';
 const translatedAttributes = ['aria-label','title','placeholder'];
 let observer;
 let translate;

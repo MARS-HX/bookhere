@@ -1,3 +1,5 @@
+import { parseMobi } from '../mobi.js';
+import { richBlock, noteIndex, noteResolver } from '../book-format.js';
 import './vendor/jszip.min.js';
 
 const parser = new DOMParser();
@@ -33,18 +35,19 @@ function plain(text) {
   return chapters.filter(chapter=>chapter.blocks.length);
 }
 
-async function htmlBlocks(source, image) {
+async function htmlBlocks(source, image, external) {
   const doc = parser.parseFromString(source,'text/html');
   doc.querySelectorAll('script,style,iframe,noscript,form').forEach(node=>node.remove());
   const blocks = [];
+  const lookup = noteResolver(() => noteIndex(doc.querySelectorAll('[id],a[name]')), external);
   const tags = 'p,h1,h2,h3,h4,h5,h6,li,blockquote,pre,td,img';
   for (const node of doc.body.querySelectorAll(tags)) {
     if (node.tagName === 'IMG') {
       const src = await image(node.getAttribute('src') || '');
       if (src) blocks.push({ image:src, alt:node.alt });
     } else if (!node.querySelector('p,h1,h2,h3,h4,h5,h6,li,blockquote,pre,td')) {
-      const text = node.textContent.replace(/\s+/g,' ').trim();
-      if (text) blocks.push({ text, heading:/^H[1-6]$/.test(node.tagName) });
+      const block = await richBlock(node, lookup);
+      if (block.text) blocks.push(block);
     }
   }
   if (!blocks.length && doc.body.textContent.trim()) blocks.push(...plain(doc.body.textContent).flatMap(part=>part.blocks));
@@ -70,7 +73,11 @@ async function epub(zip, saveImage) {
     const filename = href && archivePath(packageName,href);
     const entry = filename && zip.file(filename);
     if (!entry) continue;
-    const { title, blocks } = await htmlBlocks(await entry.async('string'), src=>src ? picture(archivePath(filename,src)) : null);
+    const { title, blocks } = await htmlBlocks(await entry.async('string'), src=>src ? picture(archivePath(filename,src)) : null,
+      async path => {
+        const body = zip.file(archivePath(filename,path));
+        if (body) return noteIndex(parser.parseFromString(await body.async('string'),'text/html').querySelectorAll('[id],a[name]'));
+      });
     const heading = blocks[0]?.heading && blocks.length > 1 ? blocks.shift().text : '';
     if (blocks.length) chapters.push({ title:heading || title || `第 ${chapters.length + 1} 节`, blocks });
   }
@@ -153,13 +160,15 @@ async function pdf(bytes, saveImage) {
   } finally { await task.destroy(); }
 }
 
-export const formats = '.epub,.kepub,.pdf,.txt,.md,.html,.htm,.docx,.cbz,.fb2,.fbz';
+export const formats = '.mobi,.azw,.azw3,.epub,.kepub,.pdf,.txt,.md,.html,.htm,.docx,.cbz,.fb2,.fbz';
 
 export async function parseLocalBook(file, bytes, saveImage) {
   const ext = file.name.toLowerCase().split('.').pop();
   const format = ext.toUpperCase();
   let parsed;
-  if (['txt','md'].includes(ext)) parsed = { chapters:plain(decode(bytes)) };
+  if (['mobi','azw','azw3'].includes(ext)) {
+    parsed=await parseMobi(bytes,async (html,image)=>(await htmlBlocks(html,image)).blocks,saveImage);
+  } else if (['txt','md'].includes(ext)) parsed = { chapters:plain(decode(bytes)) };
   else if (['htm','html'].includes(ext)) {
     const result = await htmlBlocks(decode(bytes), async()=>null);
     parsed = { title:result.title,chapters:[{ title:'正文',blocks:result.blocks }] };

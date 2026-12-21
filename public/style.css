@@ -405,3 +405,37 @@
 }
 .auto-notes:not(.reading-companion) .note-handle svg{height:9px;padding:1px 9px;border-bottom:0}
 .reader[data-immersive=false] .auto-notes:not(.reading-companion){left:66%}
+
+.desktop-reveal.button{display:none}
+.reader[data-touch=false][data-immersive=true] .desktop-reveal{
+  display:flex;position:fixed;top:16px;right:0;width:22px;min-height:38px;
+  z-index:4;border-radius:9px 0 0 9px;color:var(--accent);background:var(--panel)
+}
+.reader[data-touch=false] [data-action=desktop-tools] svg{transform:rotate(-90deg)}
+
+.mark-selection:not([hidden]){position:fixed;z-index:15;box-shadow:0 4px 16px #0003}
+.mark-selection[hidden]{display:none}
+.mark-editor{width:min(440px,94vw);max-height:86dvh;padding:22px;border:1px solid var(--border);border-radius:16px;background:var(--panel);color:inherit;overflow-wrap:anywhere}
+.mark-editor::backdrop{background:#13281e55}
+.mark-editor h2{font-size:19px;margin-bottom:14px}
+.mark-editor blockquote,.mark-editor p{white-space:pre-wrap;line-height:1.75;margin:0 0 14px;max-height:40dvh;overflow:auto}
+.mark-editor blockquote{border-left:3px solid var(--accent);padding-left:12px;font-size:14px;max-height:18dvh}
+.mark-editor textarea{font:inherit;line-height:1.6;width:100%;padding:10px;background:var(--surface);border:1px solid var(--border);color:inherit;border-radius:8px}
+.mark-editor .actions{justify-content:flex-end;flex-wrap:wrap}
+.mark-colors{display:flex;flex-wrap:wrap;gap:6px;margin-bottom:15px}
+.mark-colors label{padding:6px;border-radius:6px;font-size:13px;color:#242b23}
+[data-color=gold]{background:#ffdf84}
+[data-color=green]{background:#b6e3b1}
+[data-color=blue]{background:#b9ddfa}
+[data-color=pink]{background:#ffc1cc}
+.page-strip mark{color:#18241f;cursor:pointer;border-radius:3px}
+.book-note{font:inherit;font-size:.7em;line-height:1;vertical-align:super;background:none;color:var(--accent);padding:0;border:0;text-decoration:underline;cursor:pointer}
+.mark-row{display:flex;align-items:center;gap:6px;border-bottom:1px solid var(--border);padding:10px 0}
+.mark-row button:first-child{flex:1;min-width:0;background:none;text-align:left;border:0;font-size:14px;color:inherit;line-height:1.6;overflow-wrap:anywhere}
+.mark-row .button{flex:none;padding:6px}
+.mark-row small,.mark-row b{display:block;color:var(--accent);max-height:5em;overflow:hidden}
+.mark-list .help{margin-top:12px}
+@media(max-width:419px){
+  .reader[data-touch=true] .reader-tools-inner{flex-wrap:nowrap;gap:3px}
+  .reader[data-touch=true] .reader-tools-inner .button{min-width:0;width:auto;flex:1 1 0;padding-inline:0}
+}

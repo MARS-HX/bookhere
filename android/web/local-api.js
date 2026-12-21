@@ -1,3 +1,4 @@
+import { restoreFormatting } from '../book-format.js';
 import { formats, parseLocalBook } from './books.js';
 import { samples } from './shared/samples.js';
 import { narrationSegments } from './shared/segments.js';
@@ -270,7 +271,7 @@ async function importBook(input) {
         return name;
       };
       const parsed = await parseLocalBook(file,bytes,saveImage);
-      const book = { ...parsed,id,assets,original:file,addedAt:new Date().toISOString() };
+      const book = { ...parsed,richText:true,id,assets,original:file,addedAt:new Date().toISOString() };
       await store('books','put',book,id);
       return book;
     })();
@@ -386,6 +387,8 @@ export async function mobileApi(url, options = {}) {
     if (action === 'chapters') {
       const chapter = book.chapters[Number(index)];
       if (!chapter) throw failure('找不到章节。',404);
+      if (book.original) await restoreFormatting(book, Number(index), async () =>
+        parseLocalBook(book.original,new Uint8Array(await book.original.arrayBuffer()),()=>'image'));
       return response({ ...chapter,blocks:chapter.blocks.map(block=>block.image ?
         { ...block,image:picture(book,block.image) } : block),segments:narrationSegments(chapter) });
     }

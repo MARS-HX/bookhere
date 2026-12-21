@@ -1,5 +1,15 @@
 function characterRect(element, offset) {
-  const node = element.firstChild;
+  let node = element.firstChild;
+  if (element.childElementCount) {
+    const walker = document.createTreeWalker(element, NodeFilter.SHOW_TEXT);
+    node = walker.nextNode();
+    while (node && offset >= node.length) {
+      const next = walker.nextNode();
+      if (!next) break;
+      offset -= node.length;
+      node = next;
+    }
+  }
   if (!node || node.nodeType !== Node.TEXT_NODE || !node.length) return element.getClientRects()[0];
   const start = Math.max(0, Math.min(offset, node.length - 1));
   const range = document.createRange();
@@ -58,7 +68,7 @@ export function createPager(reader, hasPreviousChapter, hasNextChapter) {
     if (spread === 0) return { block:0, offset:0 };
     const firstColumn = spread * visible;
     for (const block of blocks()) {
-      const last = (block.firstChild?.length || 1) - 1;
+      const last = (block.textContent.length || 1) - 1;
       if (columnAt(block,last) < firstColumn) continue;
       let low = 0;
       let high = Math.max(0,last);
@@ -86,7 +96,7 @@ export function createPager(reader, hasPreviousChapter, hasNextChapter) {
     stripWidth = Number.parseFloat(style.width);
     stride = (stripWidth + gap) / visible;
     const last = strip.lastElementChild;
-    const textEnd = (last?.firstChild?.length || 1) - 1;
+    const textEnd = (last?.textContent.length || 1) - 1;
     columnCount = Math.max(1, columnAt(last,textEnd) + 1);
     spread = Math.min(spread, Math.floor((columnCount - 1) / visible));
     show(location);

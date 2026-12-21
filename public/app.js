@@ -1,3 +1,4 @@
+import { createMarks, textOffset } from './marks.js';
 import { clearPdf, showPdf, pdfPageImage } from './pdf-preview.js';
 import { createPager, speechLocation } from './pagination.js';
 import { createOnboarding } from './onboarding.js';
@@ -23,6 +24,7 @@ function systemVoices() {
 }
 const enc = value => String(value ?? '').replace(/[<>&"']/g, letter => ({ '<':'&lt;', '>':'&gt;', '&':'&amp;', '"':'&quot;', "'":'&#39;' })[letter]);
 const paths = {
+  marks:'<path d="M6 3h12v18l-6-4-6 4z"/>',
   book:'<path d="M3 5h5a4 4 0 0 1 4 4v12a4 4 0 0 0-4-4H3zM21 5h-5a4 4 0 0 0-4 4v12a4 4 0 0 1 4-4h5z"/>',
   shelf:'<rect x="3" y="4" width="5" height="16" rx="1"/><rect x="8" y="4" width="5" height="16" rx="1"/><path d="m14 5 5-1 3 15-5 1z"/>',
   clock:'<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>',
@@ -276,6 +278,7 @@ function manageBook(id) {
 
 function finishManagement(id, book) {
   manager.close();
+  if (!book) localStorage.removeItem('bookhere.marks.'+id);
   shelf = book ? shelf.map(item => item.id === id ? book : item) : shelf.filter(item => item.id !== id);
   renderShelf();
   (document.querySelector(`[data-manage="${id}"]`) || document.querySelector('[data-action="import"]'))?.focus({ preventScroll:true });
@@ -937,6 +940,19 @@ function appearanceFields() {
   ${fixed ? '<p class="help">固定版式仍可调整配色和版心宽度。字体与段落设置适用于可重排文字。</p>' : ''}
   ${button('reset-appearance','恢复默认排版',null)}`;
 }
+const marks = createMarks({app,enc,notify,
+  context:()=>({chapter,book:current,index:chapterIndex,location:currentLocation}),
+  jump:async m=>{
+    if (m.end && current.fixed==='pdf') pdfOriginal=false;
+    if (await openChapter(current,m.chapter,m.block,false,m.offset)) {
+      if (!pager?.paged) {
+        const node=document.querySelector('.page-strip [data-block="'+m.block+'"]');
+        const target=node && [...node.querySelectorAll('mark')].find(el=>el.dataset.editMark===m.id);
+        (target || node)?.scrollIntoView({block:'center'});
+      }
+    }
+  }
+});
 function paintDrawer() {
   stopVoicePreview();
   const panel = document.querySelector('.drawer');
@@ -946,8 +962,9 @@ function paintDrawer() {
     trigger.setAttribute('aria-expanded', String(trigger.dataset.action === drawer));
   }
   if (!drawer) { tutorial?.refresh(); return; }
-  const title = { contents:'目录', appearance:'阅读外观', speech:'朗读设置' }[drawer];
+  const title = { marks:'书签与标注', contents:'目录', appearance:'阅读外观', speech:'朗读设置' }[drawer];
   panel.innerHTML = `<header class="drawer-heading"><h2 id="drawer-title">${title}</h2>${mobile ? button('reader-tools','收起面板和工具栏','close','icon') : button('close-drawer','关闭面板','close','icon')}</header>` + (
+    drawer === 'marks' ? marks.panel() :
     drawer === 'contents' ? `<div class="contents">${mobile ? button('reading-reference','查阅背景资料','search') : ''}${current.chapters.map((item,i) => `<button class="button ${i === chapterIndex ? 'active' : ''}" data-chapter="${i}" ${i === chapterIndex ? 'aria-current="location"' : ''}>${enc(item.title)}</button>`).join('')}</div>` :
     drawer === 'appearance' ? appearanceFields() : speechFields()
   );
@@ -996,6 +1013,7 @@ function saveAppearance(changes) {
   else if (current && scroll <= 2) window.scrollTo(0,0);
 }
 function renderReader() {
+  marks.load(current.id);
   selectedReferenceText = '';
   document.title = current.title + ' · 此书';
   clearPdf();
@@ -1004,16 +1022,17 @@ function renderReader() {
   const desktopPdf = original && (location.protocol === 'bookhere:' || mobile || androidSpeech);
   const blocks = chapter.blocks.map((block, i) => block.image ?
     `<img data-block="${i}" src="${enc(block.image)}" alt="${enc(block.alt || '')}">` :
-    block.heading ? `<h2 data-block="${i}">${enc(block.text)}</h2>` : `<p class="reading-text" data-block="${i}">${enc(block.text)}</p>`).join('');
+    block.heading ? `<h2 data-block="${i}">${marks.format(block,i)}</h2>` : `<p class="reading-text" data-block="${i}">${marks.format(block,i)}</p>`).join('');
   app.innerHTML = `<main class="reader reader-theme" data-touch="${Boolean(mobile)}" data-immersive="${immersive}"><header class="reader-top">
     ${mobile ? `<div class="reader-bar">
       ${button('shelf','书架','back','icon')}<strong class="reader-title">${enc(current.title)}</strong>
       <button type="button" class="button" data-action="reader-tools" aria-controls="reader-tools" aria-expanded="${readerToolsExpanded}">${readerToolsExpanded ? '收起工具栏' : '展开工具栏'}</button>
     </div><div id="reader-tools" class="reader-tools" data-expanded="${readerToolsExpanded}" ${readerToolsExpanded ? '' : 'inert'}><div class="reader-tools-inner">` : `
     ${button('shelf','书架','back')}<strong class="reader-title">${enc(current.title)}</strong>`}
-    <div class="actions">${button('contents','目录','list','icon')}${button('appearance','阅读外观','type','icon')}${button('speech','朗读设置','sound','icon')}${companionSettings ? button('companion','阅读伴侣','book','icon') : ''}${button('fullscreen','全屏阅读','fullscreen','icon')}</div>
+    <div class="actions">${button('contents','目录','list','icon')}${button('marks','书签与标注','marks','icon')}${button('appearance','阅读外观','type','icon')}${button('speech','朗读设置','sound','icon')}${companionSettings ? button('companion','阅读伴侣','book','icon') : ''}${button('fullscreen','全屏阅读','fullscreen','icon')}${mobile ? '' : button('desktop-tools','收起工具栏','right','icon')}</div>
     ${mobile ? `<div class="actions reader-narration" aria-label="朗读控制">${button('segment-prev','上一段','left','icon')}${button('play','开始朗读','play','icon')}${button('segment-next','下一段','right','icon')}</div></div></div>` : ''}
     </header>
+    ${mobile ? '' : button('desktop-tools','展开工具栏','left','icon desktop-reveal')}
     <article class="reader-copy"><div class="page-viewport"><div class="page-strip"><h1>${enc(chapter.title)}</h1>
     ${current.fixed === 'pdf' ? `<div class="help">${button('pdf-view',original ? '文字版' : 'PDF 原版','book')}</div>` : ''}
     ${desktopPdf ? '<canvas id="pdf-page" aria-label="PDF 原版"></canvas>' : original ? `<iframe title="PDF 原版" src="${pdfSource}#page=${chapterIndex + 1}"></iframe>` :
@@ -1071,7 +1090,7 @@ function renderReader() {
     const source = mobile ? api(pdfSource).then(response => response.arrayBuffer()) : Promise.resolve(pdfSource);
     source.then(data => { if (canvas.isConnected) return showPdf(canvas, data, number, report); }).catch(report);
   }
-  for (const action of ['contents','appearance','speech']) {
+  for (const action of ['contents','appearance','speech','marks']) {
     document.querySelector(`.reader-top [data-action="${action}"]`).setAttribute('aria-controls','reader-drawer');
   }
   applyAppearance();
@@ -1566,13 +1585,17 @@ app.addEventListener('click', async event => {
       await turnPage(action === 'page-back' ? -1 : 1);
       if (action === 'page-forward') tutorial?.observe('pageForward');
     }
-    if (['contents','appearance','speech'].includes(action)) {
+    if (['contents','appearance','speech','marks'].includes(action)) {
       setMobileCompanion(false);
       drawer = drawer === action ? '' : action;
       paintDrawer();
-      if (drawer) tutorial?.observe(drawer);
+      if (drawer && drawer !== 'marks') tutorial?.observe(drawer);
     }
     if (action === 'close-drawer') closeDrawer();
+    if (action === 'desktop-tools') {
+      toggleImmersive();
+      return;
+    }
     if (action === 'reader-tools') {
       if (readerToolsExpanded) toggleImmersive();
       else setReaderTools(true);
@@ -1743,7 +1766,7 @@ app.addEventListener('change', change);
 app.addEventListener('dblclick', event => {
   const node = event.target.closest('[data-block]');
   const caret = node && document.caretRangeFromPoint?.(event.clientX,event.clientY);
-  const next = node && chapter && segmentAt(Number(node.dataset.block), caret?.startContainer === node.firstChild ? caret.startOffset : 0);
+  const next = node && chapter && segmentAt(Number(node.dataset.block), caret && node.contains(caret.startContainer) ? textOffset(node,caret.startContainer,caret.startOffset) : 0);
   if (typeof next !== 'number' || next < 0) return;
   const playing = Boolean(run);
   stop();
@@ -1873,11 +1896,23 @@ function toggleImmersive() {
   immersive = !immersive;
   if (mobile) setReaderTools(!immersive);
   reader.dataset.immersive = String(immersive);
+  if (!mobile) {
+    const selector = immersive ? '.desktop-reveal' : '.reader-top [data-action="desktop-tools"]';
+    reader.querySelector(selector)?.focus({ preventScroll:true });
+  }
 }
+if (!mobile) app.addEventListener('click', event => {
+  if (!current || drawer || event.defaultPrevented || event.detail !== 1 ||
+      !event.target.closest('.page-viewport') || event.target.closest('mark,button,a,input,select,textarea,[contenteditable]') ||
+      !window.getSelection()?.isCollapsed || event.ctrlKey || event.shiftKey || event.altKey || event.metaKey) return;
+  const { left, width } = event.target.closest('.page-viewport').getBoundingClientRect();
+  const ratio = (event.clientX - left) / width;
+  if (ratio >= .3 && ratio <= .7) toggleImmersive();
+});
 let touchStart;
 app.addEventListener('pointerdown', event => {
   if (!mobile || event.pointerType !== 'touch' || !event.isPrimary || tutorial?.running ||
-      !event.target.closest('.reader') || event.target.closest('.reader-top,.reader-controls,.drawer,.companion-panel,.auto-notes,.player,button,input,select,a')) return;
+      !event.target.closest('.reader') || event.target.closest('.reader-top,.reader-controls,.drawer,.companion-panel,.auto-notes,.player,mark,button,input,select,a')) return;
   touchStart = { id:event.pointerId, x:event.clientX, y:event.clientY, started:performance.now() };
 });
 app.addEventListener('pointercancel', event => {
@@ -1919,7 +1954,7 @@ app.addEventListener('load', event => {
 }, true);
 
 document.addEventListener('keydown', event => {
-  if (tutorial?.running) return;
+  if (tutorial?.running || document.querySelector('.mark-editor[open]')) return;
   if (event.key === 'Escape' && drawer) {
     closeDrawer();
     return;
@@ -1927,6 +1962,10 @@ document.addEventListener('keydown', event => {
   if (!current || !chapter || drawer || event.defaultPrevented || event.isComposing ||
       event.altKey || event.ctrlKey || event.metaKey || event.shiftKey ||
       event.target.closest?.('input,select,textarea,[contenteditable],[role="slider"]')) return;
+  if (!mobile && event.key === 'Escape' && immersive && !document.querySelector('dialog[open]')) {
+    toggleImmersive();
+    return;
+  }
   const direction = { ArrowLeft: -1, ArrowRight: 1 }[event.key];
   if (!direction) return;
   event.preventDefault();
